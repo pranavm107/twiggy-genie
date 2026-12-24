@@ -1,0 +1,74 @@
+@import url("https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Manrope:wght@400;500;600;700;800&display=swap");
+@import "tailwindcss";
+@import "./tokens.css";
+
+@theme {
+  --color-espresso: #29201F;
+  --color-porcelain: #F7F2E9;
+  --color-coral: #C94E32;
+  --color-saffron: #E9B957;
+  --color-sage: #89977A;
+  --color-oat: #E8DCD0;
+  --font-display: "Instrument Serif", Georgia, serif;
+  --font-sans: "Manrope", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  background: var(--background);
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+::selection {
+  background: var(--color-saffron);
+  color: var(--color-espresso);
+}
+
+.container {
+  width: min(
+    calc(100% - 2 * var(--page-padding)),
+    var(--container-width)
+  );
+  margin-inline: auto;
+}
+
+.display-font {
+  font-family: var(--font-display);
+  font-weight: 400;
+}
+

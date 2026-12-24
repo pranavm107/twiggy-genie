@@ -1,0 +1,53 @@
+services:
+  database:
+    image: postgres:16
+    container_name: twiggy-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: twiggy_genie
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: local_dev_password
+    ports:
+      - "5433:5432"
+    volumes:
+      - twiggy_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U twiggy -d twiggy_genie"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+    container_name: twiggy-backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://twiggy:local_dev_password@database:5432/twiggy_genie
+      CORS_ORIGINS: http://localhost:5173
+      APP_ENV: development
+    ports:
+      - "8000:8000"
+    depends_on:
+      database:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: twiggy-frontend
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000
+    depends_on:
+      - backend
+
+volumes:
+  twiggy_postgres_data:
+

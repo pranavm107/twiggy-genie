@@ -1,0 +1,63 @@
+:root {
+  /* Primary brand colours */
+  --color-espresso: #29201F;
+  --color-porcelain: #F7F2E9;
+  --color-coral: #C94E32;
+  --color-saffron: #E9B957;
+  --color-sage: #89977A;
+  --color-oat: #E8DCD0;
+
+  /* Semantic colours */
+  --color-success: #2E7D5B;
+  --color-warning: #B7791F;
+  --color-danger: #B83B32;
+  --color-info: #526B83;
+
+  /* Surfaces */
+  --background: var(--color-porcelain);
+  --foreground: var(--color-espresso);
+  --surface: #FFFCF7;
+  --surface-muted: #EFE8DD;
+  --border: #DED3C6;
+
+  /* Typography */
+  --font-display: "Instrument Serif", Georgia, serif;
+  --font-body: "Manrope", sans-serif;
+
+  /* Layout */
+  --container-width: 1320px;
+  --page-padding: 24px;
+
+  /* Shape */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+
+  /* Motion */
+  --motion-fast: 150ms;
+  --motion-normal: 220ms;
+  --motion-slow: 350ms;
+
+  /* Shadows */
+  --shadow-soft: 0 8px 30px rgba(41, 32, 31, 0.06);
+  --shadow-card: 0 12px 35px rgba(41, 32, 31, 0.08);
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --page-padding: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
