@@ -1,18 +1,20 @@
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from dotenv import dotenv_values
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from app.core.rate_limit import rate_limiter
-from app.database.session import SessionLocal, engine, get_db
+from app.database.session import engine, get_db
 from app.main import app
-from app.models.auth import SecurityAuditEvent, User
 from app.models.catalog import Allergen, Cuisine, Dish, DishAllergen, Restaurant
 
 
@@ -346,14 +348,22 @@ def test_personalized_discovery_auth_and_cannot_weaken_allergens() -> None:
             )
             assert weaken_jain.status_code == 422
         finally:
-            with SessionLocal() as db:
-                user = db.scalar(select(User).where(User.email == email))
-                if user is not None:
-                    db.execute(
-                        delete(SecurityAuditEvent).where(SecurityAuditEvent.user_id == user.id)
+            mig_env = Path(__file__).resolve().parents[2] / ".env.migrations"
+            admin_url = os.getenv("MIGRATION_DATABASE_URL") or (
+                dotenv_values(mig_env).get("MIGRATION_DATABASE_URL") if mig_env.exists() else None
+            )
+            assert admin_url, "MIGRATION_DATABASE_URL required for test cleanup"
+            eng = create_engine(str(admin_url))
+            with eng.begin() as conn:
+                uid = conn.execute(
+                    text("SELECT id FROM users WHERE email = :e"), {"e": email}
+                ).scalar()
+                if uid is not None:
+                    conn.execute(
+                        text("DELETE FROM security_audit_events WHERE user_id = :u"), {"u": uid}
                     )
-                    db.delete(user)
-                    db.commit()
+                    conn.execute(text("DELETE FROM users WHERE id = :u"), {"u": uid})
+            eng.dispose()
 
 
 def test_availability_operating_status_pagination_sorting_and_security(

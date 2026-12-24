@@ -1,10 +1,12 @@
+import os
 from logging.config import fileConfig
+from pathlib import Path
 
 from alembic import context
+from dotenv import dotenv_values
 from sqlalchemy import engine_from_config, pool
 
 import app.models  # noqa: F401 - register all SQLAlchemy models on Base.metadata
-from app.core.config import get_settings
 from app.database.base import Base
 
 config = context.config
@@ -14,13 +16,29 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
+_MIGRATIONS_ENV = Path(__file__).resolve().parents[2] / ".env.migrations"
+
 
 def get_database_url() -> str:
-    """Resolve database URL from Alembic config override or application settings."""
+    """Resolve migration database URL exclusively from migration environment."""
     configured = config.get_main_option("sqlalchemy.url")
     if configured:
         return configured
-    return get_settings().database_url
+
+    env_url = os.getenv("MIGRATION_DATABASE_URL")
+    if env_url:
+        return env_url
+
+    if _MIGRATIONS_ENV.exists():
+        file_vals = dotenv_values(_MIGRATIONS_ENV)
+        file_url = file_vals.get("MIGRATION_DATABASE_URL")
+        if file_url:
+            return str(file_url)
+
+    raise RuntimeError(
+        "MIGRATION_DATABASE_URL is required for Alembic migrations "
+        "(set it in the environment or host-only .env.migrations)."
+    )
 
 
 def run_migrations_offline() -> None:

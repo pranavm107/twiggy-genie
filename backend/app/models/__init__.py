@@ -13,6 +13,12 @@ from app.models.catalog import (
     ImportBatch,
     Restaurant,
 )
+from app.models.transaction import (
+    Order,
+    OrderItem,
+    TransactionAuthorization,
+    TrustLedgerAuditEvent,
+)
 
 __all__ = [
     "Allergen",
@@ -22,10 +28,14 @@ __all__ = [
     "Dish",
     "DishAllergen",
     "ImportBatch",
+    "Order",
+    "OrderItem",
     "OrderPreview",
     "RefreshToken",
     "Restaurant",
     "SecurityAuditEvent",
+    "TransactionAuthorization",
+    "TrustLedgerAuditEvent",
     "User",
     "UserProfile",
 ]

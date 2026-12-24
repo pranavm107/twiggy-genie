@@ -17,6 +17,7 @@ from app.core.security import (
 )
 from app.models.auth import RefreshToken, SecurityAuditEvent, User, UserProfile
 from app.models.cart import OrderPreview
+from app.repositories.transaction_repo import revoke_pending_authorizations_for_user
 from app.schemas.auth import (
     AuthResponse,
     ChangePasswordRequest,
@@ -383,6 +384,7 @@ def update_user_profile(
         .where(OrderPreview.user_id == user.id, OrderPreview.status == "valid")
         .values(status="invalidated")
     )
+    revoke_pending_authorizations_for_user(db, user.id, reason="PROFILE_UPDATED")
 
     _record_audit(
         db,

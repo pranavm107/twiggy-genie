@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     app_name: str = Field(default="Twiggy Genie", alias="APP_NAME")
 
     database_url: str = Field(
-        default="postgresql+psycopg://twiggy:local_dev_password@localhost:5433/twiggy_genie",
+        default="postgresql+psycopg://twiggy_app:local_app_dev_password@localhost:5433/twiggy_genie",
         alias="DATABASE_URL",
     )
     db_pool_size: int = Field(default=5, alias="DB_POOL_SIZE")

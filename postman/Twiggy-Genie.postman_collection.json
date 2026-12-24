@@ -366,6 +366,59 @@
         "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
         "url": "{{base_url}}/api/v1/cart"
       }
+    },
+    {
+      "name": "29. TrustLedger Transaction Preview",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/v1/transactions/preview",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"order_preview_id\": \"{{order_preview_id}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "30. TrustLedger Confirm Primary",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/v1/transactions/{{authorization_id}}/confirm",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"confirmation_token\": \"{{confirmation_token}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "31. TrustLedger Confirm Secondary (> Rs 2000)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/v1/transactions/{{authorization_id}}/confirm-secondary",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"secondary_confirmation_token\": \"{{secondary_confirmation_token}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "32. TrustLedger Get Authorization Status",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+        "url": "{{base_url}}/api/v1/transactions/{{authorization_id}}"
+      }
     }
   ]
 }

@@ -1,20 +1,23 @@
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import jwt
 import pytest
+from dotenv import dotenv_values
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import create_engine, select, text
 
 from app.core.config import get_settings
 from app.core.rate_limit import rate_limiter
 from app.core.security import hash_refresh_token, verify_password
 from app.database.session import SessionLocal
 from app.main import app
-from app.models.auth import RefreshToken, SecurityAuditEvent, User
+from app.models.auth import RefreshToken, User
 
 
 @pytest.fixture(autouse=True)
@@ -28,12 +31,20 @@ def client() -> TestClient:
 
 
 def _cleanup_user(email: str) -> None:
-    with SessionLocal() as db:
-        user = db.scalar(select(User).where(User.email == email.lower()))
-        if user is not None:
-            db.execute(delete(SecurityAuditEvent).where(SecurityAuditEvent.user_id == user.id))
-            db.delete(user)
-            db.commit()
+    mig_env = Path(__file__).resolve().parents[2] / ".env.migrations"
+    admin_url = os.getenv("MIGRATION_DATABASE_URL") or (
+        dotenv_values(mig_env).get("MIGRATION_DATABASE_URL") if mig_env.exists() else None
+    )
+    assert admin_url, "MIGRATION_DATABASE_URL required for test cleanup"
+    eng = create_engine(str(admin_url))
+    with eng.begin() as conn:
+        uid = conn.execute(
+            text("SELECT id FROM users WHERE email = :e"), {"e": email.lower()}
+        ).scalar()
+        if uid is not None:
+            conn.execute(text("DELETE FROM security_audit_events WHERE user_id = :u"), {"u": uid})
+            conn.execute(text("DELETE FROM users WHERE id = :u"), {"u": uid})
+    eng.dispose()
 
 
 def _unique_email(prefix: str = "testuser") -> str:

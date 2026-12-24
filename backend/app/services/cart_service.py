@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.models.auth import User, UserProfile
 from app.models.cart import Cart, CartItem, OrderPreview
 from app.models.catalog import Dish, DishAllergen, Restaurant
+from app.repositories.transaction_repo import revoke_pending_authorizations_for_cart
 from app.schemas.cart import (
     MAX_ITEM_QUANTITY,
     AddCartItemRequest,
@@ -55,6 +56,7 @@ def _invalidate_previews(db: Session, cart_id: UUID) -> None:
         .where(OrderPreview.cart_id == cart_id, OrderPreview.status == "valid")
         .values(status="invalidated")
     )
+    revoke_pending_authorizations_for_cart(db, cart_id, reason="CART_MUTATED")
 
 
 def _check_expected_version(cart: Cart, expected_version: int | None) -> None:

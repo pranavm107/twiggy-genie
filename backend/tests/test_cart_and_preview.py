@@ -1,19 +1,21 @@
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from dotenv import dotenv_values
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import create_engine, select, text
 
 from app.core.rate_limit import rate_limiter
 from app.database.session import SessionLocal
 from app.main import app
-from app.models.auth import SecurityAuditEvent, User
-from app.models.cart import Cart, OrderPreview
+from app.models.cart import OrderPreview
 from app.models.catalog import Allergen, Cuisine, Dish, DishAllergen, Restaurant
 
 
@@ -208,31 +210,44 @@ def test_fixtures():
             "email_b": email_b,
         }
     finally:
-        with SessionLocal() as db:
-            for email in (email_a, email_b):
-                user = db.scalar(select(User).where(User.email == email))
-                if user is not None:
-                    db.execute(
-                        delete(SecurityAuditEvent).where(SecurityAuditEvent.user_id == user.id)
-                    )
-                    db.execute(delete(Cart).where(Cart.user_id == user.id))
-                    db.delete(user)
-            for did in (
-                d_avail_id,
-                d_avail2_id,
-                d_unknown_avail_id,
-                d_nonveg_id,
-                d_peanut_id,
-                d_closed_rest_id,
-            ):
-                dish = db.get(Dish, did)
-                if dish is not None:
-                    db.delete(dish)
-            for rid in (r_open_id, r_closed_id):
-                rest = db.get(Restaurant, rid)
-                if rest is not None:
-                    db.delete(rest)
-            db.commit()
+        mig_env = Path(__file__).resolve().parents[2] / ".env.migrations"
+        admin_url = os.getenv("MIGRATION_DATABASE_URL") or (
+            dotenv_values(mig_env).get("MIGRATION_DATABASE_URL") if mig_env.exists() else None
+        )
+        assert admin_url, "MIGRATION_DATABASE_URL required for test cleanup"
+        eng = create_engine(str(admin_url))
+        with eng.begin() as conn:
+            uids = [
+                r[0]
+                for r in conn.execute(
+                    text("SELECT id FROM users WHERE email IN (:e1, :e2)"),
+                    {"e1": email_a, "e2": email_b},
+                ).fetchall()
+            ]
+            if uids:
+                conn.execute(
+                    text("DELETE FROM security_audit_events WHERE user_id = ANY(:u)"), {"u": uids}
+                )
+                conn.execute(text("DELETE FROM carts WHERE user_id = ANY(:u)"), {"u": uids})
+                conn.execute(text("DELETE FROM users WHERE id = ANY(:u)"), {"u": uids})
+            conn.execute(
+                text("DELETE FROM dishes WHERE id = ANY(:d)"),
+                {
+                    "d": [
+                        d_avail_id,
+                        d_avail2_id,
+                        d_unknown_avail_id,
+                        d_nonveg_id,
+                        d_peanut_id,
+                        d_closed_rest_id,
+                    ]
+                },
+            )
+            conn.execute(
+                text("DELETE FROM restaurants WHERE id = ANY(:r)"),
+                {"r": [r_open_id, r_closed_id]},
+            )
+        eng.dispose()
 
 
 def _register_and_set_profile(client: TestClient, email: str) -> str:
