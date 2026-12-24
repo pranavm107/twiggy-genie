@@ -16,6 +16,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.auth import RefreshToken, SecurityAuditEvent, User, UserProfile
+from app.models.cart import OrderPreview
 from app.schemas.auth import (
     AuthResponse,
     ChangePasswordRequest,
@@ -375,6 +376,13 @@ def update_user_profile(
     profile.allergen_preferences = payload.allergen_preferences
     profile.budget_paise = payload.budget_paise
     profile.profile_version += 1
+
+    # Invalidate any active order previews bound to the previous profile version
+    db.execute(
+        update(OrderPreview)
+        .where(OrderPreview.user_id == user.id, OrderPreview.status == "valid")
+        .values(status="invalidated")
+    )
 
     _record_audit(
         db,

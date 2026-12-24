@@ -4,6 +4,7 @@ from app.models.auth import (
     User,
     UserProfile,
 )
+from app.models.cart import Cart, CartItem, OrderPreview
 from app.models.catalog import (
     Allergen,
     Cuisine,
@@ -15,10 +16,13 @@ from app.models.catalog import (
 
 __all__ = [
     "Allergen",
+    "Cart",
+    "CartItem",
     "Cuisine",
     "Dish",
     "DishAllergen",
     "ImportBatch",
+    "OrderPreview",
     "RefreshToken",
     "Restaurant",
     "SecurityAuditEvent",
