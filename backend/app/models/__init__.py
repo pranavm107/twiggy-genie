@@ -13,6 +13,7 @@ from app.models.catalog import (
     ImportBatch,
     Restaurant,
 )
+from app.models.conversation import Conversation, ConversationMessage
 from app.models.order_lifecycle import (
     DeliveryAssignment,
     NotificationOutbox,
@@ -30,6 +31,8 @@ __all__ = [
     "Allergen",
     "Cart",
     "CartItem",
+    "Conversation",
+    "ConversationMessage",
     "Cuisine",
     "DeliveryAssignment",
     "Dish",

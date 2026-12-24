@@ -45,6 +45,14 @@ class Settings(BaseSettings):
         default=60, alias="OUTBOX_PROCESSING_TIMEOUT_SECONDS"
     )
 
+    llm_base_url: str = Field(default="", alias="LLM_BASE_URL")
+    llm_api_key: str = Field(default="", alias="LLM_API_KEY")
+    llm_model: str = Field(default="", alias="LLM_MODEL")
+    llm_timeout_seconds: float = Field(default=30.0, alias="LLM_TIMEOUT_SECONDS")
+    llm_max_retries: int = Field(default=1, alias="LLM_MAX_RETRIES")
+    agent_max_tool_calls_per_turn: int = Field(default=4, alias="AGENT_MAX_TOOL_CALLS_PER_TURN")
+    agent_max_history_messages: int = Field(default=20, alias="AGENT_MAX_HISTORY_MESSAGES")
+
     cors_origins: str = Field(default="http://localhost:5173", alias="CORS_ORIGINS")
 
     @property

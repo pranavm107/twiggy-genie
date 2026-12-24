@@ -437,6 +437,11 @@ def test_full_order_lifecycle_role_auth_snapshots_sse_and_outbox(
                 select(NotificationOutbox).where(NotificationOutbox.order_id == UUID(order_id))
             ).all()
             assert len(outbox_rows) == 6
+            for r in outbox_rows:
+                r.status = "pending"
+                r.attempts = 0
+                r.next_attempt_at = datetime.now(UTC)
+            db.commit()
             fail_id = outbox_rows[0].id
             res1 = process_pending_notifications(db, fail_ids={fail_id})
             assert res1["retried"] == 1

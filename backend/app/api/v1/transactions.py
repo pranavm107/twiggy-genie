@@ -16,6 +16,7 @@ from app.schemas.transaction import (
     TransactionSecondaryConfirmRequest,
 )
 from app.services.transaction_authorization_service import (
+    approve_transaction_by_human,
     confirm_primary_authorization,
     confirm_secondary_authorization,
     create_transaction_authorization,
@@ -62,6 +63,18 @@ def confirm_secondary_transaction_endpoint(
     db: Annotated[Session, Depends(get_db)],
 ) -> TransactionAuthorizationResponse:
     return confirm_secondary_authorization(db, current_user, authorization_id, payload)
+
+
+@router.post(
+    "/{authorization_id}/approve",
+    response_model=TransactionAuthorizationResponse,
+)
+def approve_transaction_endpoint(
+    authorization_id: UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> TransactionAuthorizationResponse:
+    return approve_transaction_by_human(db, current_user, authorization_id)
 
 
 @router.get(

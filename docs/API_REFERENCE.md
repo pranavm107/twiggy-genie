@@ -41,6 +41,7 @@
 ## TrustLedger Transactions (Phase 06)
 
 - `POST /api/v1/transactions/preview` (authenticated; supports `idempotency_key` scoped per user; requires a new key after `expired`/`revoked`/`consumed`)
+- `POST /api/v1/transactions/{authorization_id}/approve` (authenticated, owner-only; records out-of-band human approval for primary or secondary stage and rotates/returns single-use token)
 - `POST /api/v1/transactions/{authorization_id}/confirm` (authenticated)
 - `POST /api/v1/transactions/{authorization_id}/confirm-secondary` (authenticated, required when `amount_paise > 200000`)
 - `GET /api/v1/transactions/{authorization_id}` (authenticated, owner-only; `validation_results.is_currently_valid` reflects live state)

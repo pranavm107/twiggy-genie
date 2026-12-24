@@ -5,9 +5,11 @@ const API_BASE_URL =
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -75,17 +77,30 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     let message = "Request failed.";
+    let code: string | undefined;
     try {
       const body = (await response.json()) as { detail?: unknown };
       if (typeof body.detail === "string") {
         message = body.detail;
+      } else if (
+        typeof body.detail === "object" &&
+        body.detail !== null &&
+        !Array.isArray(body.detail)
+      ) {
+        const detailObj = body.detail as { message?: unknown; code?: unknown };
+        if (typeof detailObj.message === "string" && detailObj.message) {
+          message = detailObj.message;
+        }
+        if (typeof detailObj.code === "string" && detailObj.code) {
+          code = detailObj.code;
+        }
       } else if (Array.isArray(body.detail) && body.detail[0]?.msg) {
         message = String(body.detail[0].msg);
       }
     } catch {
       // Keep generic fallback message
     }
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, code);
   }
 
   if (response.status === 204) {

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import json
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
@@ -245,7 +246,11 @@ def _handle_existing_idempotent_auth(
 
 
 def create_transaction_authorization(
-    db: Session, user: User, payload: TransactionPreviewRequest
+    db: Session,
+    user: User,
+    payload: TransactionPreviewRequest,
+    *,
+    initiated_via: Literal["rest", "mcp"] = "rest",
 ) -> TransactionAuthorizationResponse:
     correlation_id = uuid4().hex
     idem_hash = hash_refresh_token(payload.idempotency_key) if payload.idempotency_key else None
@@ -317,6 +322,7 @@ def create_transaction_authorization(
         currency="INR",
         requires_secondary_confirmation=requires_secondary,
         authorization_status="pending_primary",
+        initiated_via=initiated_via,
         confirmation_token_hash=hash_refresh_token(raw_primary_token),
         idempotency_key_hash=idem_hash,
         request_payload_hash=req_hash,
@@ -542,6 +548,20 @@ def confirm_primary_authorization(
             ),
         )
 
+    if auth.initiated_via == "mcp" and auth.human_approved_at is None:
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="order_execution_rejected",
+            rejection=TrustLedgerRejection(
+                status.HTTP_403_FORBIDDEN,
+                "HUMAN_APPROVAL_REQUIRED",
+                "Out-of-band human approval is required before executing an MCP authorization.",
+            ),
+        )
+
     submitted_hash = hash_refresh_token(payload.confirmation_token)
     if not hmac.compare_digest(submitted_hash, auth.confirmation_token_hash):
         _raise_rejection(
@@ -723,6 +743,23 @@ def confirm_secondary_authorization(
             ),
         )
 
+    if auth.initiated_via == "mcp" and auth.human_secondary_approved_at is None:
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="order_execution_rejected",
+            rejection=TrustLedgerRejection(
+                status.HTTP_403_FORBIDDEN,
+                "HUMAN_APPROVAL_REQUIRED",
+                (
+                    "Out-of-band human secondary approval is required before executing "
+                    "a high-value MCP authorization."
+                ),
+            ),
+        )
+
     submitted_hash = hash_refresh_token(payload.secondary_confirmation_token)
     if not hmac.compare_digest(submitted_hash, auth.secondary_confirmation_token_hash):
         _raise_rejection(
@@ -819,3 +856,158 @@ def get_authorization_status(
             },
         )
     return _to_auth_response(auth)
+
+
+def approve_transaction_by_human(
+    db: Session, user: User, authorization_id: UUID
+) -> TransactionAuthorizationResponse:
+    """Record explicit out-of-band human approval and issue/rotate confirmation token."""
+    correlation_id = uuid4().hex
+    now = datetime.now(UTC)
+
+    auth = get_authorization_for_update(db, authorization_id)
+    if auth is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "AUTHORIZATION_NOT_FOUND",
+                "message": "Transaction authorization not found.",
+            },
+        )
+
+    if auth.user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "FORBIDDEN",
+                "message": "You do not have permission to approve this authorization.",
+            },
+        )
+
+    if auth.authorization_status == "consumed":
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="replay_detected",
+            rejection=TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "REPLAY_DETECTED",
+                "Authorization has already been consumed.",
+            ),
+        )
+
+    if auth.authorization_status == "revoked" or auth.revoked_at is not None:
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="order_execution_rejected",
+            rejection=TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "AUTHORIZATION_REVOKED",
+                "Authorization has been revoked.",
+            ),
+        )
+
+    if auth.expires_at <= now or auth.authorization_status == "expired":
+        auth.authorization_status = "expired"
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="authorization_expired",
+            rejection=TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "AUTHORIZATION_EXPIRED",
+                "Authorization has expired.",
+            ),
+        )
+
+    cart_lock = db.scalar(select(Cart).where(Cart.id == auth.cart_id).with_for_update())
+    cart = _load_cart_with_details(db, cart_lock.id) if cart_lock else None
+    preview = db.get(OrderPreview, auth.order_preview_id)
+    profile = get_or_create_profile(db, user.id)
+
+    try:
+        ctx = validate_transaction_safety(
+            db,
+            user=user,
+            profile=profile,
+            cart=cart,
+            preview=preview,
+            delivery_city=auth.delivery_city,
+            delivery_address=auth.address_snapshot,
+        )
+        if cart is not None and cart.cart_version != auth.cart_version:
+            raise TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "CART_VERSION_MISMATCH",
+                "Cart changed since authorization was issued.",
+            )
+        if profile.profile_version != auth.profile_version:
+            raise TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "PROFILE_VERSION_MISMATCH",
+                "Profile changed since authorization was issued.",
+            )
+        if ctx.pricing.estimated_total_paise != auth.amount_paise:
+            raise TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "PRICE_CHANGED",
+                "Order total changed since authorization was issued.",
+            )
+    except TrustLedgerRejection as rej:
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="order_execution_rejected",
+            rejection=rej,
+        )
+
+    if auth.authorization_status == "pending_primary":
+        raw_primary = generate_refresh_token()
+        auth.confirmation_token_hash = hash_refresh_token(raw_primary)
+        auth.human_approved_at = now
+        auth.human_approval_method = "trusted_rest_approval"
+        append_audit_event(
+            db,
+            "human_approval_recorded",
+            correlation_id=correlation_id,
+            user_id=user.id,
+            authorization_id=auth.id,
+            decision_metadata={"stage": "primary", "amount_paise": auth.amount_paise},
+        )
+        db.commit()
+        db.refresh(auth)
+        return _to_auth_response(auth, confirmation_token=raw_primary)
+
+    if auth.authorization_status == "pending_secondary":
+        raw_secondary = generate_refresh_token()
+        auth.secondary_confirmation_token_hash = hash_refresh_token(raw_secondary)
+        auth.human_secondary_approved_at = now
+        auth.human_approval_method = "trusted_rest_approval"
+        append_audit_event(
+            db,
+            "human_approval_recorded",
+            correlation_id=correlation_id,
+            user_id=user.id,
+            authorization_id=auth.id,
+            decision_metadata={"stage": "secondary", "amount_paise": auth.amount_paise},
+        )
+        db.commit()
+        db.refresh(auth)
+        return _to_auth_response(auth, secondary_confirmation_token=raw_secondary)
+
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "code": "INVALID_AUTHORIZATION_STATE",
+            "message": f"Cannot approve authorization in state '{auth.authorization_status}'.",
+        },
+    )

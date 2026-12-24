@@ -40,9 +40,11 @@ export function HomePage() {
                 <ArrowRight className="ml-2 size-4" />
               </Button>
             </Link>
-            <Button variant="outline">
-              Meet your Genie
-            </Button>
+            <Link to="/genie">
+              <Button variant="outline">
+                Meet your Genie
+              </Button>
+            </Link>
           </div>
 
           <p className="mt-8 text-xs text-espresso/50">

@@ -61,6 +61,16 @@ class TransactionAuthorization(Base):
     authorization_status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="pending_primary"
     )
+    initiated_via: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="rest", server_default="rest"
+    )
+    human_approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    human_secondary_approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    human_approval_method: Mapped[str | None] = mapped_column(String(32), nullable=True)
     confirmation_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     secondary_confirmation_token_hash: Mapped[str | None] = mapped_column(
         String(64), nullable=True, unique=True
@@ -91,6 +101,10 @@ class TransactionAuthorization(Base):
         ),
         CheckConstraint("amount_paise > 0", name="positive_amount_paise"),
         CheckConstraint("currency = 'INR'", name="valid_currency_inr"),
+        CheckConstraint(
+            "initiated_via IN ('rest', 'mcp')",
+            name="valid_tx_initiated_via",
+        ),
         Index("ix_tx_auth_user_status", "user_id", "authorization_status"),
         Index("ix_tx_auth_cart_status", "cart_id", "authorization_status"),
         Index("ix_tx_auth_expires_at", "expires_at"),

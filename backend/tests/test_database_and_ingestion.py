@@ -42,7 +42,7 @@ def test_postgres_connectivity_and_utc_timezone(pg_session: Session) -> None:
 
 def test_alembic_migration_applied(pg_session: Session) -> None:
     version = pg_session.scalar(text("SELECT version_num FROM alembic_version"))
-    assert version == "d0ae9731bc88"
+    assert version == "720cb19d8358"
 
 
 def test_seeded_record_counts_and_relationships(pg_session: Session) -> None:
