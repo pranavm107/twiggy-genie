@@ -19,6 +19,7 @@ from app.models.transaction import (
     OrderItem,
     TransactionAuthorization,
 )
+from app.repositories.order_repo import append_order_event
 from app.repositories.transaction_repo import (
     append_audit_event,
     get_authorization_for_update,
@@ -36,6 +37,8 @@ from app.schemas.transaction import (
 )
 from app.services.auth_service import get_or_create_profile
 from app.services.cart_service import _load_cart_for_update, _load_cart_with_details
+from app.services.delivery_simulation_service import compute_simulated_delivery_estimate
+from app.services.notification_outbox_service import enqueue_order_notification
 from app.services.trustledger_service import TrustLedgerRejection, validate_transaction_safety
 
 AUTHORIZATION_TTL_MINUTES = 10
@@ -408,11 +411,39 @@ def _execute_order_atomically(
                 line_total_paise=item.dish.price_paise * item.quantity,
             )
         )
+    db.flush()
 
     auth.authorization_status = "consumed"
     auth.consumed_at = now
     cart.status = "converted"
     cart.cart_version += 1
+
+    prep_mins, eta = compute_simulated_delivery_estimate(db, order, base_time=now)
+    order.estimated_prep_minutes = prep_mins
+    order.estimated_delivery_at = eta
+    order.is_delivery_simulated = True
+
+    append_order_event(
+        db,
+        order_id=order.id,
+        actor_user_id=user.id,
+        event_type="ORDER_CONFIRMED",
+        previous_status=None,
+        new_status="confirmed",
+        correlation_id=correlation_id,
+        event_metadata={"total_paise": order.total_paise, "is_delivery_simulated": True},
+    )
+    enqueue_order_notification(
+        db,
+        order=order,
+        event_type="ORDER_CONFIRMED",
+        idempotency_key=f"order:{order.id}:confirmed",
+        payload={
+            "order_id": str(order.id),
+            "new_status": "confirmed",
+            "total_paise": order.total_paise,
+        },
+    )
 
     append_audit_event(
         db,

@@ -13,6 +13,12 @@ from app.models.catalog import (
     ImportBatch,
     Restaurant,
 )
+from app.models.order_lifecycle import (
+    DeliveryAssignment,
+    NotificationOutbox,
+    OrderLifecycleEvent,
+    RestaurantStaffAssignment,
+)
 from app.models.transaction import (
     Order,
     OrderItem,
@@ -25,14 +31,18 @@ __all__ = [
     "Cart",
     "CartItem",
     "Cuisine",
+    "DeliveryAssignment",
     "Dish",
     "DishAllergen",
     "ImportBatch",
+    "NotificationOutbox",
     "Order",
     "OrderItem",
+    "OrderLifecycleEvent",
     "OrderPreview",
     "RefreshToken",
     "Restaurant",
+    "RestaurantStaffAssignment",
     "SecurityAuditEvent",
     "TransactionAuthorization",
     "TrustLedgerAuditEvent",

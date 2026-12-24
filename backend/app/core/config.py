@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     auth_rate_limit_max_requests: int = Field(default=10, alias="AUTH_RATE_LIMIT_MAX_REQUESTS")
     auth_rate_limit_window_seconds: int = Field(default=60, alias="AUTH_RATE_LIMIT_WINDOW_SECONDS")
 
+    sse_max_duration_seconds: int = Field(default=300, alias="SSE_MAX_DURATION_SECONDS")
+    sse_poll_interval_seconds: float = Field(default=1.0, alias="SSE_POLL_INTERVAL_SECONDS")
+
+    outbox_poll_interval_seconds: float = Field(default=2.0, alias="OUTBOX_POLL_INTERVAL_SECONDS")
+    outbox_batch_size: int = Field(default=20, alias="OUTBOX_BATCH_SIZE")
+    outbox_processing_timeout_seconds: int = Field(
+        default=60, alias="OUTBOX_PROCESSING_TIMEOUT_SECONDS"
+    )
+
     cors_origins: str = Field(default="http://localhost:5173", alias="CORS_ORIGINS")
 
     @property

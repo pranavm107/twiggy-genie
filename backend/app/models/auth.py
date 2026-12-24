@@ -30,6 +30,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+    role: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="customer", server_default="customer"
+    )
     token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -48,6 +51,10 @@ class User(Base):
 
     __table_args__ = (
         CheckConstraint("status IN ('active', 'suspended', 'deleted')", name="valid_user_status"),
+        CheckConstraint(
+            "role IN ('customer', 'restaurant_staff', 'delivery_partner', 'admin')",
+            name="valid_user_role",
+        ),
         CheckConstraint("token_version >= 1", name="positive_token_version"),
         Index("ix_users_status", "status"),
     )

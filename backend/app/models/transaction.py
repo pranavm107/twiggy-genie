@@ -130,12 +130,38 @@ class Order(Base):
     delivery_city: Mapped[str] = mapped_column(String(80), nullable=False)
     address_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="confirmed")
+    refund_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="not_applicable", server_default="not_applicable"
+    )
     subtotal_paise: Mapped[int] = mapped_column(BigInteger, nullable=False)
     charges_total_paise: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     total_paise: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
+    estimated_prep_minutes: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    estimated_delivery_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    is_delivery_simulated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    rejection_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    cancellation_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    preparing_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ready_for_pickup_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    out_for_delivery_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
     authorization: Mapped[TransactionAuthorization] = relationship(back_populates="order")
@@ -144,13 +170,22 @@ class Order(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("status IN ('confirmed')", name="valid_initial_order_status"),
+        CheckConstraint(
+            "status IN ('confirmed', 'accepted', 'preparing', 'ready_for_pickup', "
+            "'out_for_delivery', 'delivered', 'rejected', 'cancelled')",
+            name="valid_order_status",
+        ),
+        CheckConstraint(
+            "refund_status IN ('not_applicable', 'pending', 'processing', 'completed', 'failed')",
+            name="valid_refund_status",
+        ),
         CheckConstraint("subtotal_paise > 0", name="positive_order_subtotal"),
         CheckConstraint("charges_total_paise >= 0", name="nonneg_order_charges"),
         CheckConstraint("total_paise > 0", name="positive_order_total"),
         CheckConstraint("currency = 'INR'", name="valid_order_currency_inr"),
         Index("ix_orders_user_created", "user_id", "created_at"),
         Index("ix_orders_restaurant_id", "restaurant_id"),
+        Index("ix_orders_status", "status"),
     )
 
 

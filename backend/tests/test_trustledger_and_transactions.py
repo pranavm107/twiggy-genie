@@ -148,6 +148,11 @@ def tl_fixtures():
                     "DISABLE TRIGGER trg_trustledger_audit_immutable"
                 )
             )
+            conn.execute(
+                text(
+                    "ALTER TABLE order_lifecycle_events DISABLE TRIGGER trg_order_events_immutable"
+                )
+            )
             try:
                 user_ids = [
                     row[0]
@@ -157,6 +162,20 @@ def tl_fixtures():
                     ).fetchall()
                 ]
                 if user_ids:
+                    conn.execute(
+                        text(
+                            "DELETE FROM notification_outbox "
+                            "WHERE order_id IN (SELECT id FROM orders WHERE user_id = ANY(:uids))"
+                        ),
+                        {"uids": user_ids},
+                    )
+                    conn.execute(
+                        text(
+                            "DELETE FROM order_lifecycle_events "
+                            "WHERE order_id IN (SELECT id FROM orders WHERE user_id = ANY(:uids))"
+                        ),
+                        {"uids": user_ids},
+                    )
                     conn.execute(
                         text("DELETE FROM trustledger_audit_events WHERE user_id = ANY(:uids)"),
                         {"uids": user_ids},
@@ -187,6 +206,12 @@ def tl_fixtures():
                 )
                 conn.execute(text("DELETE FROM restaurants WHERE id = :rid"), {"rid": r_id})
             finally:
+                conn.execute(
+                    text(
+                        "ALTER TABLE order_lifecycle_events "
+                        "ENABLE TRIGGER trg_order_events_immutable"
+                    )
+                )
                 conn.execute(
                     text(
                         "ALTER TABLE trustledger_audit_events "

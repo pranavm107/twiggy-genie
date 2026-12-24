@@ -419,6 +419,157 @@
         "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
         "url": "{{base_url}}/api/v1/transactions/{{authorization_id}}"
       }
+    },
+    {
+      "name": "33. List My Orders",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+        "url": "{{base_url}}/api/v1/orders?page=1&page_size=20"
+      }
+    },
+    {
+      "name": "34. Get Order Detail",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}"
+      }
+    },
+    {
+      "name": "35. Stream Order Events (SSE)",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{access_token}}" },
+          { "key": "Accept", "value": "text/event-stream" }
+        ],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/stream?once=true"
+      }
+    },
+    {
+      "name": "36. Cancel Order (Customer)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/cancel",
+        "body": { "mode": "raw", "raw": "{\n  \"reason\": \"Changed my mind\"\n}" }
+      }
+    },
+    {
+      "name": "37. Accept Order (Restaurant Staff)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{staff_access_token}}" }],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/accept"
+      }
+    },
+    {
+      "name": "38. Start Preparing (Restaurant Staff)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{staff_access_token}}" }],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/preparing"
+      }
+    },
+    {
+      "name": "39. Mark Ready for Pickup (Restaurant Staff)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{staff_access_token}}" }],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/ready"
+      }
+    },
+    {
+      "name": "40. Dispatch Order (Delivery Partner)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{delivery_access_token}}" }],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/dispatch"
+      }
+    },
+    {
+      "name": "41. Deliver Order (Delivery Partner)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{delivery_access_token}}" }],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/deliver"
+      }
+    },
+    {
+      "name": "42. Assign Delivery Partner (Admin)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{admin_access_token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"delivery_partner_id\": \"{{delivery_partner_id}}\"}" },
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/delivery-assignment"
+      }
+    },
+    {
+      "name": "43. Accept Delivery Assignment (Delivery Partner)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{delivery_access_token}}" }],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/delivery-assignment/accept"
+      }
+    },
+    {
+      "name": "44. Revoke Delivery Assignment (Admin)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{admin_access_token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"reason\": \"Partner unavailable\"}" },
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/delivery-assignment/revoke"
+      }
+    },
+    {
+      "name": "45. Mark Refund Processing (Admin)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{admin_access_token}}" }],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/refund/processing"
+      }
+    },
+    {
+      "name": "46. Mark Refund Complete (Admin)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{admin_access_token}}" }],
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/refund/complete"
+      }
+    },
+    {
+      "name": "47. Mark Refund Failed (Admin)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{admin_access_token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"reason\": \"Simulated refund failure\"}" },
+        "url": "{{base_url}}/api/v1/orders/{{order_id}}/refund/fail"
+      }
+    },
+    {
+      "name": "48. Revoke Restaurant Staff (Admin)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{admin_access_token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"reason\": \"Shift ended\"}" },
+        "url": "{{base_url}}/api/v1/orders/admin/restaurants/{{restaurant_id}}/staff/{{staff_user_id}}/revoke"
+      }
     }
   ]
 }

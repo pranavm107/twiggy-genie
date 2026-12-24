@@ -37,6 +37,21 @@ services:
       database:
         condition: service_healthy
 
+  worker:
+    build:
+      context: ./backend
+    container_name: twiggy-worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.workers.notification_worker"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://twiggy_app:local_app_dev_password@database:5432/twiggy_genie
+      APP_ENV: development
+    depends_on:
+      database:
+        condition: service_healthy
+
   frontend:
     build:
       context: ./frontend
