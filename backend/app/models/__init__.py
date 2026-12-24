@@ -1,3 +1,9 @@
+from app.models.auth import (
+    RefreshToken,
+    SecurityAuditEvent,
+    User,
+    UserProfile,
+)
 from app.models.catalog import (
     Allergen,
     Cuisine,
@@ -13,5 +19,9 @@ __all__ = [
     "Dish",
     "DishAllergen",
     "ImportBatch",
+    "RefreshToken",
     "Restaurant",
+    "SecurityAuditEvent",
+    "User",
+    "UserProfile",
 ]

@@ -1,21 +1,28 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.v1.auth import router as auth_router
+from app.api.v1.users import router as users_router
+from app.core.config import get_settings
+
+settings = get_settings()
+
 app = FastAPI(
     title="Twiggy Genie API",
-    description=("AI-powered food discovery and commerce platform."),
+    description="AI-powered food discovery and commerce platform.",
     version="0.1.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-    ],
+    allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(auth_router)
+app.include_router(users_router)
 
 
 @app.get("/")
