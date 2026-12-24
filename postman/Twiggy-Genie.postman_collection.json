@@ -238,6 +238,72 @@
           "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}"
         }
       }
+    },
+    {
+      "name": "12. List Restaurants (Default Pagination)",
+      "request": { "method": "GET", "url": "{{base_url}}/api/v1/restaurants" }
+    },
+    {
+      "name": "13. Search Restaurants by Name & City",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/restaurants?q=Chaat+Hub&city=Bengaluru"
+      }
+    },
+    {
+      "name": "14. Filter Restaurants by Cuisine & Sort",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/restaurants?cuisine=South+Indian&sort_by=rating&sort_order=desc&page=1&page_size=10"
+      }
+    },
+    {
+      "name": "15. Restaurant Detail (R001)",
+      "request": { "method": "GET", "url": "{{base_url}}/api/v1/restaurants/R001" }
+    },
+    {
+      "name": "16. Restaurant Menu (R001)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/restaurants/R001/menu?veg_type=veg&sort_by=price_paise&sort_order=asc"
+      }
+    },
+    {
+      "name": "17. Search Dishes with Dietary, Jain, Price & Allergen Filters",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/dishes?q=Dosa&veg_type=veg&jain_friendly=false&min_price_paise=10000&max_price_paise=40000&exclude_allergens=peanut"
+      }
+    },
+    {
+      "name": "18. Dish Detail (D0001)",
+      "request": { "method": "GET", "url": "{{base_url}}/api/v1/dishes/D0001" }
+    },
+    {
+      "name": "19. Empty Search Results (200)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/dishes?q=NonExistentDish999"
+      }
+    },
+    {
+      "name": "20. Invalid Discovery Parameters (422)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/api/v1/dishes?min_price_paise=50000&max_price_paise=10000&page_size=200"
+      }
+    },
+    {
+      "name": "21. Personalized Dish Discovery (Authenticated)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+        "url": "{{base_url}}/api/v1/dishes/personalized"
+      }
+    },
+    {
+      "name": "22. Personalized Dish Discovery (Unauthenticated 401)",
+      "request": { "method": "GET", "url": "{{base_url}}/api/v1/dishes/personalized" }
     }
   ]
 }

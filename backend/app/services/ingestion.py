@@ -180,7 +180,7 @@ def _restaurant_matches(
 
 
 def _dish_matches(existing: Dish, incoming: DishRecordIn, allergen_codes: set[str]) -> bool:
-    expected_status = "declared" if allergen_codes else "unverified"
+    expected_status = "partial" if allergen_codes else "unverified"
     existing_codes = {link.allergen.code for link in existing.allergen_links}
     return (
         existing.restaurant_id == incoming.restaurant_id
@@ -415,6 +415,7 @@ def _flush_restaurants(
                     rating=rec.rating,
                     open_hours=rec.open_hours,
                     is_open=rec.is_open,
+                    operating_status="open" if rec.is_open else "closed",
                     price_band=rec.price_band,
                     import_batch_id=batch_id,
                 )
@@ -433,6 +434,7 @@ def _flush_restaurants(
             existing.rating = rec.rating
             existing.open_hours = rec.open_hours
             existing.is_open = rec.is_open
+            existing.operating_status = "open" if rec.is_open else "closed"
             existing.price_band = rec.price_band
             existing.import_batch_id = batch_id
             report.restaurants_updated += 1
@@ -461,7 +463,7 @@ def _flush_dishes(
 
     for rec in records:
         allergen_codes = set(rec.allergens)
-        metadata_status = "declared" if allergen_codes else "unverified"
+        metadata_status = "partial" if allergen_codes else "unverified"
         existing = existing_map.get(rec.id)
 
         if existing is None:
@@ -476,6 +478,7 @@ def _flush_dishes(
                 prep_minutes=rec.prep_minutes,
                 rating=rec.rating,
                 is_available=True,
+                availability_status="unknown",
                 allergen_metadata_status=metadata_status,
                 import_batch_id=batch_id,
             )

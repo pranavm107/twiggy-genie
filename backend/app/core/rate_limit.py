@@ -58,4 +58,3 @@ def require_rate_limit(scope: str):
             )
 
     return _dependency
-

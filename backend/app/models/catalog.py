@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Computed,
     DateTime,
     ForeignKey,
     Index,
@@ -15,7 +16,7 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -91,7 +92,18 @@ class Restaurant(Base):
     rating: Mapped[Decimal] = mapped_column(Numeric(2, 1), nullable=False)
     open_hours: Mapped[str] = mapped_column(String(32), nullable=False)
     is_open: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    operating_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="unknown", server_default="unknown"
+    )
     price_band: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    search_vector: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('simple', coalesce(name, '') || ' ' || coalesce(city, ''))",
+            persisted=True,
+        ),
+        nullable=False,
+    )
     import_batch_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("import_batches.id", ondelete="SET NULL"), nullable=True
     )
@@ -112,6 +124,10 @@ class Restaurant(Base):
         CheckConstraint("lng >= -180 AND lng <= 180", name="valid_lng"),
         CheckConstraint("rating >= 0.0 AND rating <= 5.0", name="valid_rating"),
         CheckConstraint("price_band >= 1 AND price_band <= 4", name="valid_price_band"),
+        CheckConstraint(
+            "operating_status IN ('open', 'closed', 'unknown')",
+            name="valid_operating_status",
+        ),
         Index("ix_restaurants_city", "city"),
         Index("ix_restaurants_cuisine_id", "cuisine_id"),
         Index("ix_restaurants_city_cuisine_open", "city", "cuisine_id", "is_open"),
@@ -122,6 +138,7 @@ class Restaurant(Base):
             postgresql_using="gin",
             postgresql_ops={"name": "gin_trgm_ops"},
         ),
+        Index("ix_restaurants_search_vector", "search_vector", postgresql_using="gin"),
     )
 
 
@@ -142,8 +159,20 @@ class Dish(Base):
     prep_minutes: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     rating: Mapped[Decimal] = mapped_column(Numeric(2, 1), nullable=False)
     is_available: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    availability_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="unknown", server_default="unknown"
+    )
     allergen_metadata_status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="unverified"
+    )
+    allergen_verification_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    allergen_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    search_vector: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('simple', coalesce(name, ''))", persisted=True),
+        nullable=False,
     )
     import_batch_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("import_batches.id", ondelete="SET NULL"), nullable=True
@@ -161,13 +190,20 @@ class Dish(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("veg_type IN ('veg', 'egg', 'nonveg')", name="valid_veg_type"),
+        CheckConstraint(
+            "veg_type IN ('veg', 'egg', 'nonveg', 'unknown')",
+            name="valid_veg_type",
+        ),
         CheckConstraint("spice_level >= 0 AND spice_level <= 5", name="valid_spice_level"),
         CheckConstraint("price_paise > 0", name="positive_price_paise"),
         CheckConstraint("prep_minutes > 0", name="positive_prep_minutes"),
         CheckConstraint("rating >= 0.0 AND rating <= 5.0", name="valid_rating"),
         CheckConstraint(
-            "allergen_metadata_status IN ('declared', 'unverified', 'verified_free')",
+            "availability_status IN ('available', 'unavailable', 'unknown')",
+            name="valid_availability_status",
+        ),
+        CheckConstraint(
+            "allergen_metadata_status IN ('verified_complete', 'partial', 'unverified')",
             name="valid_allergen_metadata_status",
         ),
         Index("ix_dishes_restaurant_id", "restaurant_id"),
@@ -182,6 +218,7 @@ class Dish(Base):
             postgresql_using="gin",
             postgresql_ops={"name": "gin_trgm_ops"},
         ),
+        Index("ix_dishes_search_vector", "search_vector", postgresql_using="gin"),
     )
 
 

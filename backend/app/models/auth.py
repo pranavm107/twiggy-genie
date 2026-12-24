@@ -151,4 +151,3 @@ class SecurityAuditEvent(Base):
         Index("ix_security_audit_events_user_created", "user_id", "created_at"),
         Index("ix_security_audit_events_type_created", "event_type", "created_at"),
     )
-

@@ -42,7 +42,7 @@ def test_postgres_connectivity_and_utc_timezone(pg_session: Session) -> None:
 
 def test_alembic_migration_applied(pg_session: Session) -> None:
     version = pg_session.scalar(text("SELECT version_num FROM alembic_version"))
-    assert version == "1e0001a0bcb4"
+    assert version == "027f8903919c"
 
 
 def test_seeded_record_counts_and_relationships(pg_session: Session) -> None:
@@ -68,7 +68,7 @@ def test_allergen_metadata_uncertainty_never_marked_verified_free(pg_session: Se
         select(func.count(Dish.id)).where(Dish.allergen_metadata_status == "unverified")
     )
     verified_free_count = pg_session.scalar(
-        select(func.count(Dish.id)).where(Dish.allergen_metadata_status == "verified_free")
+        select(func.count(Dish.id)).where(Dish.allergen_metadata_status == "verified_complete")
     )
     assert empty_allergen_count == 875
     assert verified_free_count == 0
@@ -296,7 +296,7 @@ def test_search_queries_correctness(pg_session: Session) -> None:
         select(Dish).where(
             Dish.veg_type == "veg",
             Dish.price_paise <= 30000,
-            Dish.allergen_metadata_status == "declared",
+            Dish.allergen_metadata_status == "partial",
             ~Dish.id.in_(peanut_dish_ids),
         )
     ).all()
@@ -332,7 +332,7 @@ def test_allergen_safety_audit_fail_closed_semantics(pg_session: Session) -> Non
         price_paise=15000,
         prep_minutes=10,
         rating=Decimal("4.2"),
-        allergen_metadata_status="declared",
+        allergen_metadata_status="partial",
     )
     dish_verified_absent_peanut = Dish(
         id="D9102",
@@ -344,7 +344,7 @@ def test_allergen_safety_audit_fail_closed_semantics(pg_session: Session) -> Non
         price_paise=16000,
         prep_minutes=10,
         rating=Decimal("4.5"),
-        allergen_metadata_status="declared",
+        allergen_metadata_status="verified_complete",
     )
     dish_unknown_peanut = Dish(
         id="D9103",
@@ -368,7 +368,7 @@ def test_allergen_safety_audit_fail_closed_semantics(pg_session: Session) -> Non
         price_paise=18000,
         prep_minutes=10,
         rating=Decimal("4.1"),
-        allergen_metadata_status="declared",
+        allergen_metadata_status="verified_complete",
     )
     pg_session.add_all(
         [
@@ -391,17 +391,17 @@ def test_allergen_safety_audit_fail_closed_semantics(pg_session: Session) -> Non
     pg_session.flush()
 
     # Fail-closed query for dishes provably safe for a user with a peanut allergy:
-    # Must be either 'verified_free' or have an explicit 'absent_verified' row for peanut.
-    verified_peanut_absent_ids = select(DishAllergen.dish_id).where(
+    # Must be 'verified_complete' AND have no non-'absent_verified' row for peanut.
+    unsafe_peanut_ids = select(DishAllergen.dish_id).where(
         DishAllergen.allergen_id == peanut.id,
-        DishAllergen.status == "absent_verified",
+        DishAllergen.status != "absent_verified",
     )
     safe_ids = set(
         pg_session.scalars(
             select(Dish.id).where(
                 Dish.id.in_(["D0001", "D9101", "D9102", "D9103", "D9104"]),
-                (Dish.allergen_metadata_status == "verified_free")
-                | (Dish.id.in_(verified_peanut_absent_ids)),
+                Dish.allergen_metadata_status == "verified_complete",
+                ~Dish.id.in_(unsafe_peanut_ids),
             )
         ).all()
     )

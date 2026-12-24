@@ -387,4 +387,3 @@ def update_user_profile(
     db.commit()
     db.refresh(profile)
     return profile
-

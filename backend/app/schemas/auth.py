@@ -159,4 +159,3 @@ class UserProfileUpdateRequest(BaseModel):
     def _normalize_allergens(cls, items: list[str]) -> list[str]:
         cleaned = [item.strip().lower() for item in items if item.strip()]
         return list(dict.fromkeys(cleaned))
-
