@@ -3,9 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(
     title="Twiggy Genie API",
-    description=(
-        "AI-powered food discovery and commerce platform."
-    ),
+    description=("AI-powered food discovery and commerce platform."),
     version="0.1.0",
 )
 
@@ -35,4 +33,3 @@ async def health():
         "status": "healthy",
         "service": "twiggy-genie-api",
     }
-

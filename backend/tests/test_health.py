@@ -12,4 +12,3 @@ def test_health_endpoint():
         "status": "healthy",
         "service": "twiggy-genie-api",
     }
-

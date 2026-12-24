@@ -10,4 +10,5 @@ httpx
 mcp
 pytest
 pytest-asyncio
+ruff
 
