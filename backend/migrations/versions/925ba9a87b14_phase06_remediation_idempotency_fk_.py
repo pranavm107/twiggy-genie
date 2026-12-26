@@ -43,8 +43,10 @@ def upgrade() -> None:
         DO $$
         BEGIN
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'twiggy_app') THEN
-                CREATE ROLE twiggy_app LOGIN PASSWORD 'local_app_dev_password'
-                    NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+                RAISE EXCEPTION
+                    'Required runtime role "twiggy_app" does not exist. '
+                    'Provision "twiggy_app" with a strong password (NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT) '
+                    'before running Alembic migrations.';
             END IF;
         END $$;
         """

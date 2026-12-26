@@ -1,8 +1,9 @@
 import ipaddress
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
@@ -56,8 +57,28 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(default=15, alias="ACCESS_TOKEN_EXPIRE_MINUTES")
     refresh_token_expire_days: int = Field(default=7, alias="REFRESH_TOKEN_EXPIRE_DAYS")
     refresh_cookie_name: str = "tg_refresh_token"
+    refresh_cookie_samesite: Literal["lax", "strict", "none"] = Field(
+        default="lax", alias="REFRESH_COOKIE_SAMESITE"
+    )
     auth_rate_limit_max_requests: int = Field(default=10, alias="AUTH_RATE_LIMIT_MAX_REQUESTS")
     auth_rate_limit_window_seconds: int = Field(default=60, alias="AUTH_RATE_LIMIT_WINDOW_SECONDS")
+    eval_rate_limit_max_requests: int = Field(default=60, alias="EVAL_RATE_LIMIT_MAX_REQUESTS")
+    eval_rate_limit_window_seconds: int = Field(default=60, alias="EVAL_RATE_LIMIT_WINDOW_SECONDS")
+
+    @field_validator("refresh_cookie_samesite", mode="before")
+    @classmethod
+    def _normalize_refresh_cookie_samesite(cls, value: str) -> str:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+    @model_validator(mode="after")
+    def _validate_cookie_security(self) -> "Settings":
+        if self.refresh_cookie_samesite == "none" and not self.is_production:
+            raise ValueError(
+                "REFRESH_COOKIE_SAMESITE=none requires APP_ENV=production (HTTPS Secure=True)."
+            )
+        return self
 
     sse_max_duration_seconds: int = Field(default=300, alias="SSE_MAX_DURATION_SECONDS")
     sse_poll_interval_seconds: float = Field(default=1.0, alias="SSE_POLL_INTERVAL_SECONDS")

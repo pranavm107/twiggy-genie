@@ -42,7 +42,7 @@ def _set_refresh_cookie(response: Response, raw_token: str) -> None:
         value=raw_token,
         httponly=True,
         secure=settings.is_production,
-        samesite="lax",
+        samesite=settings.refresh_cookie_samesite,
         max_age=settings.refresh_token_expire_days * 86400,
         path="/api/v1/auth",
     )
@@ -55,7 +55,7 @@ def _clear_refresh_cookie(response: Response) -> None:
         path="/api/v1/auth",
         httponly=True,
         secure=settings.is_production,
-        samesite="lax",
+        samesite=settings.refresh_cookie_samesite,
     )
 
 

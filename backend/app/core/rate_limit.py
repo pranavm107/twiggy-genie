@@ -81,17 +81,24 @@ class SlidingWindowRateLimiter:
 rate_limiter = SlidingWindowRateLimiter()
 
 
-def require_rate_limit(scope: str):
+def require_rate_limit(
+    scope: str,
+    *,
+    max_requests_attr: str = "auth_rate_limit_max_requests",
+    window_seconds_attr: str = "auth_rate_limit_window_seconds",
+):
     """FastAPI dependency enforcing per-IP sliding-window rate limiting."""
 
     def _dependency(request: Request) -> None:
         settings = get_settings()
         client_host = extract_client_ip(request, settings)
         key = f"{scope}:{client_host}"
+        max_requests = int(getattr(settings, max_requests_attr))
+        window_seconds = int(getattr(settings, window_seconds_attr))
         retry_after = rate_limiter.check(
             key,
-            max_requests=settings.auth_rate_limit_max_requests,
-            window_seconds=settings.auth_rate_limit_window_seconds,
+            max_requests=max_requests,
+            window_seconds=window_seconds,
         )
         if retry_after is not None:
             raise HTTPException(
