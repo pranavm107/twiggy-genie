@@ -76,6 +76,8 @@ class DishRecordIn(BaseModel):
     price: int = Field(gt=0)
     prep_minutes: int = Field(gt=0)
     rating: Decimal = Field(ge=Decimal("0.0"), le=Decimal("5.0"))
+    is_available: bool | None = None
+    availability_status: Literal["available", "unavailable", "unknown"] | None = None
 
     @field_validator("id", "restaurant_id", "name", "veg_type", mode="before")
     @classmethod
@@ -179,6 +181,24 @@ def _restaurant_matches(
     )
 
 
+def _resolve_dish_availability(
+    rec: DishRecordIn,
+    default_availability_status: Literal["available", "unavailable", "unknown"],
+) -> tuple[bool, Literal["available", "unavailable", "unknown"]]:
+    """Derive (is_available, availability_status) without fabricating live stock.
+
+    For the official static seed catalogue (`default_availability_status="available"`),
+    `"available"` denotes catalogue eligibility for the demonstration menu rather than
+    live kitchen inventory. Explicit `"unavailable"` / `"unknown"` or `is_available=False`
+    values in source records are always preserved.
+    """
+    if rec.availability_status is not None:
+        return (rec.availability_status == "available", rec.availability_status)
+    if rec.is_available is False:
+        return (False, "unavailable")
+    return (default_availability_status == "available", default_availability_status)
+
+
 def _dish_matches(existing: Dish, incoming: DishRecordIn, allergen_codes: set[str]) -> bool:
     expected_status = "partial" if allergen_codes else "unverified"
     existing_codes = {link.allergen.code for link in existing.allergen_links}
@@ -229,6 +249,8 @@ def ingest_dataset(
     batch_size: int = 250,
     dry_run: bool = False,
     allow_updates: bool = False,
+    default_availability_status: Literal["available", "unavailable", "unknown"] = "available",
+    sync_availability: bool = False,
 ) -> IngestionReport:
     """Validate and ingest restaurants and dishes into PostgreSQL idempotently."""
     restaurants_path = data_dir / f"restaurants.{source_format}"
@@ -338,11 +360,29 @@ def ingest_dataset(
             pending_dishes.append(rec)
 
             if len(pending_dishes) >= batch_size:
-                _flush_dishes(db, pending_dishes, allergen_cache, batch.id, allow_updates, report)
+                _flush_dishes(
+                    db,
+                    pending_dishes,
+                    allergen_cache,
+                    batch.id,
+                    allow_updates,
+                    report,
+                    default_availability_status=default_availability_status,
+                    sync_availability=sync_availability,
+                )
                 pending_dishes.clear()
 
         if pending_dishes:
-            _flush_dishes(db, pending_dishes, allergen_cache, batch.id, allow_updates, report)
+            _flush_dishes(
+                db,
+                pending_dishes,
+                allergen_cache,
+                batch.id,
+                allow_updates,
+                report,
+                default_availability_status=default_availability_status,
+                sync_availability=sync_availability,
+            )
             pending_dishes.clear()
 
         if savepoint is not None:
@@ -457,6 +497,9 @@ def _flush_dishes(
     batch_id: int,
     allow_updates: bool,
     report: IngestionReport,
+    *,
+    default_availability_status: Literal["available", "unavailable", "unknown"] = "available",
+    sync_availability: bool = False,
 ) -> None:
     ids = [d.id for d in records]
     existing_map = {d.id: d for d in db.scalars(select(Dish).where(Dish.id.in_(ids))).all()}
@@ -464,6 +507,7 @@ def _flush_dishes(
     for rec in records:
         allergen_codes = set(rec.allergens)
         metadata_status = "partial" if allergen_codes else "unverified"
+        is_avail, avail_status = _resolve_dish_availability(rec, default_availability_status)
         existing = existing_map.get(rec.id)
 
         if existing is None:
@@ -477,8 +521,8 @@ def _flush_dishes(
                 price_paise=rec.price_paise,
                 prep_minutes=rec.prep_minutes,
                 rating=rec.rating,
-                is_available=True,
-                availability_status="unknown",
+                is_available=is_avail,
+                availability_status=avail_status,
                 allergen_metadata_status=metadata_status,
                 import_batch_id=batch_id,
             )
@@ -505,6 +549,13 @@ def _flush_dishes(
             existing.prep_minutes = rec.prep_minutes
             existing.rating = rec.rating
             existing.allergen_metadata_status = metadata_status
+            if (
+                sync_availability
+                or rec.availability_status is not None
+                or rec.is_available is False
+            ):
+                existing.is_available = is_avail
+                existing.availability_status = avail_status
             existing.import_batch_id = batch_id
             existing.allergen_links.clear()
             db.flush()
@@ -537,6 +588,12 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=250)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--allow-updates", action="store_true")
+    parser.add_argument(
+        "--default-availability",
+        choices=["available", "unavailable", "unknown"],
+        default="available",
+    )
+    parser.add_argument("--sync-availability", action="store_true")
     args = parser.parse_args()
 
     with SessionLocal() as db:
@@ -547,6 +604,8 @@ def main() -> None:
             batch_size=args.batch_size,
             dry_run=args.dry_run,
             allow_updates=args.allow_updates,
+            default_availability_status=args.default_availability,
+            sync_availability=args.sync_availability,
         )
         db.commit()
 

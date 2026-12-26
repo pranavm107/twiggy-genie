@@ -1,12 +1,55 @@
 from __future__ import annotations
 
+import ipaddress
 import threading
 import time
 from collections import defaultdict, deque
 
 from fastapi import HTTPException, Request, status
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
+
+
+def _is_trusted_proxy(
+    ip_str: str,
+    trusted_networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network],
+) -> bool:
+    if not ip_str or not trusted_networks:
+        return False
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(addr in net for net in trusted_networks)
+
+
+def extract_client_ip(request: Request, settings: Settings | None = None) -> str:
+    """Resolve client IP safely without trusting spoofed X-Forwarded-For headers.
+
+    Only inspects X-Forwarded-For when the immediate TCP peer is in TRUSTED_PROXIES,
+    and walks right-to-left to pick the first untrusted hop.
+    """
+    cfg = settings or get_settings()
+    peer_ip = request.client.host if request.client and request.client.host else ""
+    trusted_networks = cfg.trusted_proxy_networks
+
+    if not _is_trusted_proxy(peer_ip, trusted_networks):
+        return peer_ip or "unknown"
+
+    forwarded_for = request.headers.get("x-forwarded-for")
+    if not forwarded_for:
+        return peer_ip
+
+    hops = [part.strip() for part in forwarded_for.split(",") if part.strip()]
+    for hop in reversed(hops):
+        try:
+            addr = ipaddress.ip_address(hop)
+        except ValueError:
+            return peer_ip
+        if not any(addr in net for net in trusted_networks):
+            return str(addr)
+
+    return peer_ip
 
 
 class SlidingWindowRateLimiter:
@@ -43,7 +86,7 @@ def require_rate_limit(scope: str):
 
     def _dependency(request: Request) -> None:
         settings = get_settings()
-        client_host = request.client.host if request.client else "unknown"
+        client_host = extract_client_ip(request, settings)
         key = f"{scope}:{client_host}"
         retry_after = rate_limiter.check(
             key,

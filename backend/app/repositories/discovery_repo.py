@@ -3,10 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import asc, case, desc, exists, func, or_, select, text
+from sqlalchemy import and_, asc, case, desc, exists, false, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models.catalog import Allergen, Cuisine, Dish, DishAllergen, Restaurant
+from app.services.delivery_simulation_service import estimate_restaurant_travel
 
 
 @dataclass(frozen=True)
@@ -15,8 +16,12 @@ class RestaurantQuery:
     city: str | None = None
     cuisine: str | None = None
     operating_status: Literal["open", "closed", "unknown"] | None = None
+    min_rating: float | None = None
+    veg_type: Literal["veg", "egg", "nonveg", "unknown"] | None = None
+    jain_friendly: bool | None = None
     min_price_paise: int | None = None
     max_price_paise: int | None = None
+    max_eta_minutes: int | None = None
     sort_by: Literal["relevance", "rating", "price_band", "name"] = "relevance"
     sort_order: Literal["asc", "desc"] = "desc"
     page: int = 1
@@ -31,8 +36,12 @@ class DishQuery:
     cuisine: str | None = None
     veg_type: Literal["veg", "egg", "nonveg", "unknown"] | None = None
     jain_friendly: bool | None = None
+    min_rating: float | None = None
+    min_spice_level: int | None = None
+    max_spice_level: int | None = None
     min_price_paise: int | None = None
     max_price_paise: int | None = None
+    max_eta_minutes: int | None = None
     availability_status: Literal["available", "unavailable", "unknown"] | None = None
     excluded_allergens: tuple[str, ...] = ()
     sort_by: Literal["relevance", "price_paise", "rating", "prep_minutes", "name"] = "relevance"
@@ -41,7 +50,32 @@ class DishQuery:
     page_size: int = 20
 
 
-def _build_restaurant_filters(query: RestaurantQuery) -> list:
+def _build_eta_dish_clause(
+    db: Session,
+    *,
+    max_eta_minutes: int,
+    restaurant_id: str | None = None,
+    city: str | None = None,
+):
+    """Build SQL predicate matching dishes where prep_minutes + travel_minutes <= max_eta."""
+    stmt = select(Restaurant)
+    if restaurant_id:
+        stmt = stmt.where(Restaurant.id == restaurant_id)
+    if city:
+        stmt = stmt.where(func.lower(Restaurant.city) == city.strip().lower())
+    restaurants = list(db.scalars(stmt).all())
+    clauses = []
+    for rest in restaurants:
+        travel = estimate_restaurant_travel(rest).travel_minutes
+        max_prep = max_eta_minutes - travel
+        if max_prep >= 1:
+            clauses.append(and_(Dish.restaurant_id == rest.id, Dish.prep_minutes <= max_prep))
+    if not clauses:
+        return false()
+    return or_(*clauses)
+
+
+def _build_restaurant_filters(db: Session, query: RestaurantQuery) -> list:
     filters = []
     if query.city:
         filters.append(func.lower(Restaurant.city) == query.city.strip().lower())
@@ -49,13 +83,25 @@ def _build_restaurant_filters(query: RestaurantQuery) -> list:
         filters.append(func.lower(Cuisine.name) == query.cuisine.strip().lower())
     if query.operating_status:
         filters.append(Restaurant.operating_status == query.operating_status)
-    if query.min_price_paise is not None or query.max_price_paise is not None:
-        dish_price_conds = [Dish.restaurant_id == Restaurant.id]
-        if query.min_price_paise is not None:
-            dish_price_conds.append(Dish.price_paise >= query.min_price_paise)
-        if query.max_price_paise is not None:
-            dish_price_conds.append(Dish.price_paise <= query.max_price_paise)
-        filters.append(exists().where(*dish_price_conds))
+    if query.min_rating is not None:
+        filters.append(Restaurant.rating >= query.min_rating)
+
+    dish_conds = []
+    if query.min_price_paise is not None:
+        dish_conds.append(Dish.price_paise >= query.min_price_paise)
+    if query.max_price_paise is not None:
+        dish_conds.append(Dish.price_paise <= query.max_price_paise)
+    if query.veg_type:
+        dish_conds.append(Dish.veg_type == query.veg_type)
+    if query.jain_friendly is not None:
+        dish_conds.append(Dish.jain_friendly.is_(query.jain_friendly))
+    if query.max_eta_minutes is not None:
+        dish_conds.append(
+            _build_eta_dish_clause(db, max_eta_minutes=query.max_eta_minutes, city=query.city)
+        )
+    if dish_conds:
+        filters.append(exists().where(Dish.restaurant_id == Restaurant.id, *dish_conds))
+
     if query.q:
         term = query.q.strip()
         ts_query = func.plainto_tsquery("simple", term)
@@ -72,7 +118,7 @@ def _build_restaurant_filters(query: RestaurantQuery) -> list:
 def list_restaurants(db: Session, query: RestaurantQuery) -> tuple[list[Restaurant], int]:
     if query.q:
         db.execute(text("SET LOCAL pg_trgm.similarity_threshold = 0.2"))
-    filters = _build_restaurant_filters(query)
+    filters = _build_restaurant_filters(db, query)
 
     count_stmt = (
         select(func.count(Restaurant.id))
@@ -136,7 +182,7 @@ def get_restaurant_by_id(db: Session, restaurant_id: str) -> Restaurant | None:
     )
 
 
-def _build_dish_filters(query: DishQuery) -> list:
+def _build_dish_filters(db: Session, query: DishQuery) -> list:
     filters = []
     if query.restaurant_id:
         filters.append(Dish.restaurant_id == query.restaurant_id)
@@ -148,10 +194,25 @@ def _build_dish_filters(query: DishQuery) -> list:
         filters.append(Dish.veg_type == query.veg_type)
     if query.jain_friendly is not None:
         filters.append(Dish.jain_friendly.is_(query.jain_friendly))
+    if query.min_rating is not None:
+        filters.append(Dish.rating >= query.min_rating)
+    if query.min_spice_level is not None:
+        filters.append(Dish.spice_level >= query.min_spice_level)
+    if query.max_spice_level is not None:
+        filters.append(Dish.spice_level <= query.max_spice_level)
     if query.min_price_paise is not None:
         filters.append(Dish.price_paise >= query.min_price_paise)
     if query.max_price_paise is not None:
         filters.append(Dish.price_paise <= query.max_price_paise)
+    if query.max_eta_minutes is not None:
+        filters.append(
+            _build_eta_dish_clause(
+                db,
+                max_eta_minutes=query.max_eta_minutes,
+                restaurant_id=query.restaurant_id,
+                city=query.city,
+            )
+        )
     if query.availability_status:
         filters.append(Dish.availability_status == query.availability_status)
 
@@ -190,7 +251,7 @@ def _build_dish_filters(query: DishQuery) -> list:
 def list_dishes(db: Session, query: DishQuery) -> tuple[list[Dish], int]:
     if query.q:
         db.execute(text("SET LOCAL pg_trgm.similarity_threshold = 0.2"))
-    filters = _build_dish_filters(query)
+    filters = _build_dish_filters(db, query)
 
     count_stmt = (
         select(func.count(Dish.id))

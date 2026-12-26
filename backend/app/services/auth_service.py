@@ -287,7 +287,9 @@ def logout_session(
     if not raw_token:
         return
     token_hash = hash_refresh_token(raw_token)
-    stored = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == token_hash))
+    stored = db.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash).with_for_update()
+    )
     if stored is None:
         return
     now = datetime.now(UTC)

@@ -2,8 +2,26 @@ from __future__ import annotations
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import ConfigDict, create_model
 
 from app.mcp.tools import register_all_tools
+
+
+def _enforce_strict_tool_schemas(server: MCPServer) -> None:
+    """Enforce additionalProperties=false (extra='forbid') on all flat MCP tool schemas."""
+    for tool in server._tool_manager.list_tools():
+        orig_cls = tool.fn_metadata.arg_model
+        strict_cls = create_model(
+            orig_cls.__name__,
+            __base__=orig_cls,
+            __config__=ConfigDict(
+                extra="forbid",
+                arbitrary_types_allowed=True,
+                hide_input_in_errors=True,
+            ),
+        )
+        tool.fn_metadata.arg_model = strict_cls
+        tool.parameters = strict_cls.model_json_schema(by_alias=True)
 
 
 def create_mcp_server() -> MCPServer:
@@ -18,6 +36,7 @@ def create_mcp_server() -> MCPServer:
         version="0.1.0",
     )
     register_all_tools(server)
+    _enforce_strict_tool_schemas(server)
     return server
 
 

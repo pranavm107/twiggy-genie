@@ -28,9 +28,21 @@ from app.schemas.discovery import (
     RestaurantSummary,
 )
 from app.services.auth_service import get_or_create_profile
+from app.services.delivery_simulation_service import (
+    estimate_dish_eta_minutes,
+    estimate_restaurant_travel,
+)
 
 
-def _validate_price_range(min_price_paise: int | None, max_price_paise: int | None) -> None:
+def _validate_filter_ranges(
+    *,
+    min_price_paise: int | None = None,
+    max_price_paise: int | None = None,
+    min_spice_level: int | None = None,
+    max_spice_level: int | None = None,
+    min_rating: float | None = None,
+    max_eta_minutes: int | None = None,
+) -> None:
     if (
         min_price_paise is not None
         and max_price_paise is not None
@@ -39,6 +51,25 @@ def _validate_price_range(min_price_paise: int | None, max_price_paise: int | No
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="min_price_paise cannot exceed max_price_paise.",
+        )
+    if (
+        min_spice_level is not None
+        and max_spice_level is not None
+        and min_spice_level > max_spice_level
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="min_spice_level cannot exceed max_spice_level.",
+        )
+    if min_rating is not None and not (0.0 <= min_rating <= 5.0):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="min_rating must be between 0.0 and 5.0.",
+        )
+    if max_eta_minutes is not None and max_eta_minutes < 1:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="max_eta_minutes must be >= 1.",
         )
 
 
@@ -53,6 +84,7 @@ def _pagination_meta(page: int, page_size: int, total_items: int) -> PaginationM
 
 
 def _to_restaurant_summary(restaurant: Restaurant) -> RestaurantSummary:
+    travel = estimate_restaurant_travel(restaurant)
     return RestaurantSummary(
         id=restaurant.id,
         name=restaurant.name,
@@ -65,6 +97,9 @@ def _to_restaurant_summary(restaurant: Restaurant) -> RestaurantSummary:
         open_hours=restaurant.open_hours,
         operating_status=restaurant.operating_status,  # type: ignore[arg-type]
         price_band=restaurant.price_band,
+        estimated_travel_minutes=travel.travel_minutes,
+        eta_is_simulated=True,
+        eta_source=travel.source,
     )
 
 
@@ -120,6 +155,8 @@ def _build_allergen_safety(
 
 
 def _to_dish_summary(dish: Dish, excluded_allergens: tuple[str, ...] = ()) -> DishSummary:
+    travel = estimate_restaurant_travel(dish.restaurant)
+    total_eta = estimate_dish_eta_minutes(dish.prep_minutes, travel.travel_minutes)
     allergens = sorted(
         [
             AllergenInfo(
@@ -143,6 +180,9 @@ def _to_dish_summary(dish: Dish, excluded_allergens: tuple[str, ...] = ()) -> Di
         spice_level=dish.spice_level,
         price_paise=dish.price_paise,
         prep_minutes=dish.prep_minutes,
+        estimated_travel_minutes=travel.travel_minutes,
+        estimated_eta_minutes=total_eta,
+        eta_is_simulated=True,
         rating=dish.rating,
         availability_status=dish.availability_status,  # type: ignore[arg-type]
         allergens=allergens,
@@ -157,21 +197,34 @@ def discover_restaurants(
     city: str | None = None,
     cuisine: str | None = None,
     operating_status: Literal["open", "closed", "unknown"] | None = None,
+    min_rating: float | None = None,
+    veg_type: Literal["veg", "egg", "nonveg", "unknown"] | None = None,
+    jain_friendly: bool | None = None,
     min_price_paise: int | None = None,
     max_price_paise: int | None = None,
+    max_eta_minutes: int | None = None,
     sort_by: Literal["relevance", "rating", "price_band", "name"] = "relevance",
     sort_order: Literal["asc", "desc"] = "desc",
     page: int = 1,
     page_size: int = 20,
 ) -> RestaurantListResponse:
-    _validate_price_range(min_price_paise, max_price_paise)
+    _validate_filter_ranges(
+        min_price_paise=min_price_paise,
+        max_price_paise=max_price_paise,
+        min_rating=min_rating,
+        max_eta_minutes=max_eta_minutes,
+    )
     query = RestaurantQuery(
         q=q,
         city=city,
         cuisine=cuisine,
         operating_status=operating_status,
+        min_rating=min_rating,
+        veg_type=veg_type,
+        jain_friendly=jain_friendly,
         min_price_paise=min_price_paise,
         max_price_paise=max_price_paise,
+        max_eta_minutes=max_eta_minutes,
         sort_by=sort_by,
         sort_order=sort_order,
         page=page,
@@ -186,8 +239,12 @@ def discover_restaurants(
             "city": city,
             "cuisine": cuisine,
             "operating_status": operating_status,
+            "min_rating": min_rating,
+            "veg_type": veg_type,
+            "jain_friendly": jain_friendly,
             "min_price_paise": min_price_paise,
             "max_price_paise": max_price_paise,
+            "max_eta_minutes": max_eta_minutes,
             "sort_by": sort_by,
             "sort_order": sort_order,
         },
@@ -211,15 +268,26 @@ def get_restaurant_menu(
     q: str | None = None,
     veg_type: Literal["veg", "egg", "nonveg", "unknown"] | None = None,
     jain_friendly: bool | None = None,
+    min_rating: float | None = None,
+    min_spice_level: int | None = None,
+    max_spice_level: int | None = None,
     min_price_paise: int | None = None,
     max_price_paise: int | None = None,
+    max_eta_minutes: int | None = None,
     excluded_allergens: tuple[str, ...] = (),
     sort_by: Literal["relevance", "price_paise", "rating", "prep_minutes", "name"] = "relevance",
     sort_order: Literal["asc", "desc"] = "desc",
     page: int = 1,
     page_size: int = 20,
 ) -> RestaurantMenuResponse:
-    _validate_price_range(min_price_paise, max_price_paise)
+    _validate_filter_ranges(
+        min_price_paise=min_price_paise,
+        max_price_paise=max_price_paise,
+        min_spice_level=min_spice_level,
+        max_spice_level=max_spice_level,
+        min_rating=min_rating,
+        max_eta_minutes=max_eta_minutes,
+    )
     restaurant = get_restaurant_by_id(db, restaurant_id)
     if restaurant is None:
         raise HTTPException(
@@ -232,8 +300,12 @@ def get_restaurant_menu(
         q=q,
         veg_type=veg_type,
         jain_friendly=jain_friendly,
+        min_rating=min_rating,
+        min_spice_level=min_spice_level,
+        max_spice_level=max_spice_level,
         min_price_paise=min_price_paise,
         max_price_paise=max_price_paise,
+        max_eta_minutes=max_eta_minutes,
         excluded_allergens=excluded_allergens,
         sort_by=sort_by,
         sort_order=sort_order,
@@ -253,8 +325,12 @@ def get_restaurant_menu(
             "q": q,
             "veg_type": veg_type,
             "jain_friendly": jain_friendly,
+            "min_rating": min_rating,
+            "min_spice_level": min_spice_level,
+            "max_spice_level": max_spice_level,
             "min_price_paise": min_price_paise,
             "max_price_paise": max_price_paise,
+            "max_eta_minutes": max_eta_minutes,
             "excluded_allergens": list(excluded_allergens),
             "sort_by": sort_by,
             "sort_order": sort_order,
@@ -271,8 +347,12 @@ def discover_dishes(
     restaurant_id: str | None = None,
     veg_type: Literal["veg", "egg", "nonveg", "unknown"] | None = None,
     jain_friendly: bool | None = None,
+    min_rating: float | None = None,
+    min_spice_level: int | None = None,
+    max_spice_level: int | None = None,
     min_price_paise: int | None = None,
     max_price_paise: int | None = None,
+    max_eta_minutes: int | None = None,
     availability_status: Literal["available", "unavailable", "unknown"] | None = None,
     excluded_allergens: tuple[str, ...] = (),
     sort_by: Literal["relevance", "price_paise", "rating", "prep_minutes", "name"] = "relevance",
@@ -280,7 +360,14 @@ def discover_dishes(
     page: int = 1,
     page_size: int = 20,
 ) -> DishListResponse:
-    _validate_price_range(min_price_paise, max_price_paise)
+    _validate_filter_ranges(
+        min_price_paise=min_price_paise,
+        max_price_paise=max_price_paise,
+        min_spice_level=min_spice_level,
+        max_spice_level=max_spice_level,
+        min_rating=min_rating,
+        max_eta_minutes=max_eta_minutes,
+    )
     query = DishQuery(
         restaurant_id=restaurant_id,
         q=q,
@@ -288,8 +375,12 @@ def discover_dishes(
         cuisine=cuisine,
         veg_type=veg_type,
         jain_friendly=jain_friendly,
+        min_rating=min_rating,
+        min_spice_level=min_spice_level,
+        max_spice_level=max_spice_level,
         min_price_paise=min_price_paise,
         max_price_paise=max_price_paise,
+        max_eta_minutes=max_eta_minutes,
         availability_status=availability_status,
         excluded_allergens=excluded_allergens,
         sort_by=sort_by,
@@ -308,8 +399,12 @@ def discover_dishes(
             "restaurant_id": restaurant_id,
             "veg_type": veg_type,
             "jain_friendly": jain_friendly,
+            "min_rating": min_rating,
+            "min_spice_level": min_spice_level,
+            "max_spice_level": max_spice_level,
             "min_price_paise": min_price_paise,
             "max_price_paise": max_price_paise,
+            "max_eta_minutes": max_eta_minutes,
             "availability_status": availability_status,
             "excluded_allergens": list(excluded_allergens),
             "sort_by": sort_by,
@@ -337,7 +432,11 @@ def discover_personalized_dishes(
     cuisine: str | None = None,
     veg_type: Literal["veg", "egg", "nonveg", "unknown"] | None = None,
     jain_friendly: bool | None = None,
+    min_rating: float | None = None,
+    min_spice_level: int | None = None,
+    max_spice_level: int | None = None,
     max_price_paise: int | None = None,
+    max_eta_minutes: int | None = None,
     excluded_allergens: tuple[str, ...] = (),
     sort_by: Literal["relevance", "price_paise", "rating", "prep_minutes", "name"] = "relevance",
     sort_order: Literal["asc", "desc"] = "desc",
@@ -383,7 +482,11 @@ def discover_personalized_dishes(
         cuisine=cuisine,
         veg_type=effective_veg,  # type: ignore[arg-type]
         jain_friendly=effective_jain,
+        min_rating=min_rating,
+        min_spice_level=min_spice_level,
+        max_spice_level=max_spice_level,
         max_price_paise=effective_max_price,
+        max_eta_minutes=max_eta_minutes,
         excluded_allergens=merged_allergens,
         sort_by=sort_by,
         sort_order=sort_order,
@@ -400,7 +503,11 @@ def discover_personalized_restaurants(
     city: str | None = None,
     cuisine: str | None = None,
     operating_status: Literal["open", "closed", "unknown"] | None = None,
+    min_rating: float | None = None,
+    veg_type: Literal["veg", "egg", "nonveg", "unknown"] | None = None,
+    jain_friendly: bool | None = None,
     max_price_paise: int | None = None,
+    max_eta_minutes: int | None = None,
     sort_by: Literal["relevance", "rating", "price_band", "name"] = "relevance",
     sort_order: Literal["asc", "desc"] = "desc",
     page: int = 1,
@@ -412,6 +519,8 @@ def discover_personalized_restaurants(
         profile.preferred_cuisines[0] if len(profile.preferred_cuisines) == 1 else None
     )
     effective_max_price = max_price_paise or profile.budget_paise
+    effective_veg = veg_type or profile.diet_preference
+    effective_jain = jain_friendly if jain_friendly is not None else profile.jain_friendly
 
     return discover_restaurants(
         db,
@@ -419,7 +528,11 @@ def discover_personalized_restaurants(
         city=effective_city,
         cuisine=effective_cuisine,
         operating_status=operating_status,
+        min_rating=min_rating,
+        veg_type=effective_veg,  # type: ignore[arg-type]
+        jain_friendly=effective_jain,
         max_price_paise=effective_max_price,
+        max_eta_minutes=max_eta_minutes,
         sort_by=sort_by,
         sort_order=sort_order,
         page=page,

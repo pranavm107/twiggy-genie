@@ -42,3 +42,29 @@ data/raw/*
 data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
+.neon
+
+# Python lint and coverage
+.ruff_cache/
+.coverage
+htmlcov/
+
+# TypeScript incremental build metadata
+*.tsbuildinfo
+
+# Private internal project documentation
+docs/internal/
+
+# Local-only Neon CLI files
+/package.json
+/package-lock.json
+/neon.ts
+
+# Private internal documentation
+docs/internal/
+
+# Historical engineering reports
+docs/reports/
+
+# Local project planning documents
+docs/planning/

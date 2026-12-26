@@ -7,6 +7,7 @@ from dotenv import dotenv_values
 from sqlalchemy import engine_from_config, pool
 
 import app.models  # noqa: F401 - register all SQLAlchemy models on Base.metadata
+from app.core.config import normalize_postgres_url
 from app.database.base import Base
 
 config = context.config
@@ -23,17 +24,17 @@ def get_database_url() -> str:
     """Resolve migration database URL exclusively from migration environment."""
     configured = config.get_main_option("sqlalchemy.url")
     if configured:
-        return configured
+        return normalize_postgres_url(configured)
 
     env_url = os.getenv("MIGRATION_DATABASE_URL")
     if env_url:
-        return env_url
+        return normalize_postgres_url(env_url)
 
     if _MIGRATIONS_ENV.exists():
         file_vals = dotenv_values(_MIGRATIONS_ENV)
         file_url = file_vals.get("MIGRATION_DATABASE_URL")
         if file_url:
-            return str(file_url)
+            return normalize_postgres_url(str(file_url))
 
     raise RuntimeError(
         "MIGRATION_DATABASE_URL is required for Alembic migrations "

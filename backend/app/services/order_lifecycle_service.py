@@ -158,10 +158,11 @@ def _transition_order(
     db: Session,
     *,
     order_id: UUID,
-    actor: User,
+    actor: User | None,
     target_status: str,
     event_type: str,
     reason: str | None = None,
+    system_simulator: bool = False,
 ) -> OrderDetailResponse:
     now = datetime.now(UTC)
     order = get_order_for_update(db, order_id)
@@ -171,20 +172,22 @@ def _transition_order(
             detail={"code": "ORDER_NOT_FOUND", "message": "Order not found."},
         )
 
-    # Actor permission checks
+    # Actor permission checks (skipped only for internal trusted order_simulator)
     active_assignment: DeliveryAssignment | None = None
-    if target_status in ("accepted", "rejected", "preparing", "ready_for_pickup"):
-        _require_restaurant_actor(db, actor, order.restaurant_id)
-    elif target_status in ("out_for_delivery", "delivered"):
-        active_assignment = _require_delivery_actor(
-            db, actor, order.id, current_order_status=order.status
-        )
-    elif target_status == "cancelled":
-        if order.user_id != actor.id and actor.role != "admin":
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"code": "ORDER_NOT_FOUND", "message": "Order not found."},
+    if not system_simulator:
+        assert actor is not None
+        if target_status in ("accepted", "rejected", "preparing", "ready_for_pickup"):
+            _require_restaurant_actor(db, actor, order.restaurant_id)
+        elif target_status in ("out_for_delivery", "delivered"):
+            active_assignment = _require_delivery_actor(
+                db, actor, order.id, current_order_status=order.status
             )
+        elif target_status == "cancelled":
+            if order.user_id != actor.id and actor.role != "admin":
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={"code": "ORDER_NOT_FOUND", "message": "Order not found."},
+                )
 
     # Idempotent duplicate transition: return current state without duplicate event
     if order.status == target_status:
@@ -246,7 +249,7 @@ def _transition_order(
     append_order_event(
         db,
         order_id=order.id,
-        actor_user_id=actor.id,
+        actor_user_id=actor.id if actor is not None else None,
         event_type=event_type,
         previous_status=previous_status,
         new_status=target_status,
@@ -255,7 +258,8 @@ def _transition_order(
         event_metadata={
             "refund_status": order.refund_status,
             "is_delivery_simulated": order.is_delivery_simulated,
-            "admin_override": actor.role == "admin",
+            "admin_override": bool(actor is not None and actor.role == "admin"),
+            "simulated_lifecycle": system_simulator,
         },
     )
     enqueue_order_notification(
@@ -279,6 +283,34 @@ def _transition_order(
         loaded,
         list_events_for_order(db, order.id),
         get_latest_delivery_assignment(db, order.id),
+    )
+
+
+_SIMULATOR_NEXT_STEP: dict[str, tuple[str, str]] = {
+    "confirmed": ("accepted", "ORDER_ACCEPTED"),
+    "accepted": ("preparing", "ORDER_PREPARING"),
+    "preparing": ("ready_for_pickup", "ORDER_READY_FOR_PICKUP"),
+    "ready_for_pickup": ("out_for_delivery", "ORDER_OUT_FOR_DELIVERY"),
+    "out_for_delivery": ("delivered", "ORDER_DELIVERED"),
+}
+
+
+def advance_order_simulator_step(db: Session, order_id: UUID) -> OrderDetailResponse | None:
+    """Advance an eligible non-terminal order by one lifecycle step via _transition_order."""
+    order = get_order_with_items(db, order_id)
+    if order is None or order.status in _TERMINAL_STATES:
+        return None
+    next_step = _SIMULATOR_NEXT_STEP.get(order.status)
+    if next_step is None:
+        return None
+    target_status, event_type = next_step
+    return _transition_order(
+        db,
+        order_id=order_id,
+        actor=None,
+        target_status=target_status,
+        event_type=event_type,
+        system_simulator=True,
     )
 
 

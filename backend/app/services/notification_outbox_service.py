@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.integrations.notifications import NotificationDeliveryError, dispatch_outbox_notification
 from app.models.order_lifecycle import NotificationOutbox
 from app.models.transaction import Order
 
@@ -103,6 +104,25 @@ def process_pending_notifications(
                 row.next_attempt_at = now + timedelta(seconds=30 * row.attempts)
                 retried += 1
         else:
+            try:
+                dispatch_outbox_notification(
+                    channel=row.channel,
+                    event_type=row.event_type,
+                    payload=row.payload or {},
+                )
+            except NotificationDeliveryError as exc:
+                row.last_error = str(exc)
+                row.locked_at = None
+                if row.attempts >= row.max_attempts:
+                    row.status = "failed"
+                    row.processed_at = now
+                    failed += 1
+                else:
+                    row.status = "pending"
+                    row.next_attempt_at = now + timedelta(seconds=30 * row.attempts)
+                    retried += 1
+                continue
+
             row.status = "delivered"
             row.locked_at = None
             row.last_error = None

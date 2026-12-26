@@ -10,6 +10,7 @@ psycopg[binary]
 python-multipart
 httpx
 mcp==2.4.1
+sentry-sdk
 pytest
 pytest-asyncio
 ruff

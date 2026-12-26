@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import jwt
@@ -68,3 +68,52 @@ def generate_refresh_token() -> str:
 def hash_refresh_token(raw_token: str) -> str:
     """Return the SHA-256 hex digest of a refresh token for database storage."""
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def create_mcp_confirmation_id(
+    *,
+    authorization_id: UUID,
+    user_id: UUID,
+    cart_id: UUID,
+    cart_version: int,
+    profile_version: int,
+    expires_at: datetime,
+    kind: Literal["primary", "secondary"] = "primary",
+) -> str:
+    """Create an opaque, expiring, user- and version-bound MCP confirmation ID."""
+    settings = get_settings()
+    now = datetime.now(UTC)
+    token_type = "mcp_confirm_secondary" if kind == "secondary" else "mcp_confirm_primary"
+    payload: dict[str, Any] = {
+        "sub": str(user_id),
+        "auth_id": str(authorization_id),
+        "cart_id": str(cart_id),
+        "cv": int(cart_version),
+        "pv": int(profile_version),
+        "type": token_type,
+        "jti": str(uuid4()),
+        "iat": int(now.timestamp()),
+        "exp": int(expires_at.timestamp()),
+    }
+    return jwt.encode(payload, settings.secret_key, algorithm="HS256")
+
+
+def decode_mcp_confirmation_id(
+    token: str,
+    *,
+    expected_kind: Literal["primary", "secondary"] = "primary",
+) -> dict[str, Any]:
+    """Decode and validate an opaque MCP confirmation ID. Raises jwt.PyJWTError on failure."""
+    settings = get_settings()
+    expected_type = (
+        "mcp_confirm_secondary" if expected_kind == "secondary" else "mcp_confirm_primary"
+    )
+    payload = jwt.decode(
+        token,
+        settings.secret_key,
+        algorithms=["HS256"],
+        options={"require": ["sub", "auth_id", "cart_id", "cv", "pv", "type", "exp", "iat", "jti"]},
+    )
+    if payload.get("type") != expected_type:
+        raise jwt.InvalidTokenError("Invalid MCP confirmation ID type.")
+    return payload

@@ -6,12 +6,18 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
+import jwt
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.security import generate_refresh_token, hash_refresh_token
+from app.core.security import (
+    create_mcp_confirmation_id,
+    decode_mcp_confirmation_id,
+    generate_refresh_token,
+    hash_refresh_token,
+)
 from app.models.auth import User
 from app.models.cart import Cart, OrderPreview
 from app.models.transaction import (
@@ -1011,3 +1017,307 @@ def approve_transaction_by_human(
             "message": f"Cannot approve authorization in state '{auth.authorization_status}'.",
         },
     )
+
+
+def issue_mcp_confirmation_id_for_auth(
+    tx_auth: TransactionAuthorizationResponse,
+    user_id: UUID,
+) -> str:
+    """Issue an opaque, expiring, user- and version-bound MCP confirmation ID."""
+    return create_mcp_confirmation_id(
+        authorization_id=tx_auth.authorization_id,
+        user_id=user_id,
+        cart_id=tx_auth.cart_id,
+        cart_version=tx_auth.cart_version,
+        profile_version=tx_auth.profile_version,
+        expires_at=tx_auth.expires_at,
+        kind="primary",
+    )
+
+
+def _decode_mcp_id_or_raise(
+    token: str,
+    *,
+    user: User,
+    expected_kind: Literal["primary", "secondary"],
+) -> tuple[UUID, UUID, int, int]:
+    try:
+        payload = decode_mcp_confirmation_id(token, expected_kind=expected_kind)
+        token_user_id = UUID(str(payload["sub"]))
+        auth_id = UUID(str(payload["auth_id"]))
+        cart_id = UUID(str(payload["cart_id"]))
+        cart_version = int(payload["cv"])
+        profile_version = int(payload["pv"])
+    except (jwt.PyJWTError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "code": "INVALID_CONFIRMATION_ID",
+                "message": "Invalid or expired MCP confirmation ID.",
+            },
+        ) from exc
+
+    if token_user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "FORBIDDEN",
+                "message": "You do not have permission to use this confirmation ID.",
+            },
+        )
+    return auth_id, cart_id, cart_version, profile_version
+
+
+def confirm_mcp_authorization(
+    db: Session,
+    user: User,
+    *,
+    confirmation_id: str | None = None,
+    secondary_confirmation_id: str | None = None,
+    confirm_high_value: bool = False,
+) -> tuple[TransactionAuthorizationResponse, str | None]:
+    """Validate and consume an MCP confirmation_id via TrustLedger atomically."""
+    correlation_id = uuid4().hex
+    now = datetime.now(UTC)
+
+    is_secondary = secondary_confirmation_id is not None
+    raw_id = secondary_confirmation_id if is_secondary else confirmation_id
+    if not raw_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "CONFIRMATION_REQUIRED",
+                "message": "A valid confirmation_id from preview_order is required.",
+            },
+        )
+
+    if is_secondary and not confirm_high_value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "SECONDARY_CONFIRMATION_REQUIRED",
+                "message": (
+                    "Explicit confirm_high_value=true approval is required for orders above ₹2,000."
+                ),
+            },
+        )
+
+    expected_kind: Literal["primary", "secondary"] = "secondary" if is_secondary else "primary"
+    auth_id, token_cart_id, token_cv, token_pv = _decode_mcp_id_or_raise(
+        raw_id, user=user, expected_kind=expected_kind
+    )
+
+    auth = get_authorization_for_update(db, auth_id)
+    if auth is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "AUTHORIZATION_NOT_FOUND",
+                "message": "Transaction authorization not found.",
+            },
+        )
+
+    if auth.user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "FORBIDDEN",
+                "message": "You do not have permission to confirm this authorization.",
+            },
+        )
+
+    if auth.authorization_status == "consumed":
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="replay_detected",
+            rejection=TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "REPLAY_DETECTED",
+                "Authorization has already been consumed.",
+            ),
+        )
+
+    if auth.authorization_status == "revoked" or auth.revoked_at is not None:
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="order_execution_rejected",
+            rejection=TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "AUTHORIZATION_REVOKED",
+                "Authorization has been revoked.",
+            ),
+        )
+
+    if auth.expires_at <= now or auth.authorization_status == "expired":
+        auth.authorization_status = "expired"
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="authorization_expired",
+            rejection=TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "AUTHORIZATION_EXPIRED",
+                "Authorization has expired.",
+            ),
+        )
+
+    if not is_secondary and auth.authorization_status == "pending_secondary":
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="replay_detected",
+            rejection=TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "SECOND_CONFIRMATION_REQUIRED",
+                "Primary confirmation already used; secondary confirmation is required.",
+            ),
+        )
+
+    if is_secondary and auth.authorization_status != "pending_secondary":
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="order_execution_rejected",
+            rejection=TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "INVALID_AUTHORIZATION_STATE",
+                f"Secondary confirmation is not valid in state '{auth.authorization_status}'.",
+            ),
+        )
+
+    if auth.cart_id != token_cart_id or auth.cart_version != token_cv:
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="order_execution_rejected",
+            rejection=TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "CART_VERSION_MISMATCH",
+                "Cart changed since confirmation ID was issued.",
+            ),
+        )
+
+    if auth.profile_version != token_pv:
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="order_execution_rejected",
+            rejection=TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "PROFILE_VERSION_MISMATCH",
+                "User profile changed since confirmation ID was issued.",
+            ),
+        )
+
+    cart_lock = _load_cart_for_update(db, user.id)
+    cart = _load_cart_with_details(db, cart_lock.id) if cart_lock else None
+    preview = db.get(OrderPreview, auth.order_preview_id)
+    profile = get_or_create_profile(db, user.id)
+
+    try:
+        ctx = validate_transaction_safety(
+            db,
+            user=user,
+            profile=profile,
+            cart=cart,
+            preview=preview,
+            delivery_city=auth.delivery_city,
+            delivery_address=auth.address_snapshot,
+        )
+        if cart is not None and cart.cart_version != auth.cart_version:
+            raise TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "CART_VERSION_MISMATCH",
+                "Cart changed since authorization was issued.",
+            )
+        if profile.profile_version != auth.profile_version:
+            raise TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "PROFILE_VERSION_MISMATCH",
+                "Profile changed since authorization was issued.",
+            )
+        if ctx.pricing.estimated_total_paise != auth.amount_paise:
+            raise TrustLedgerRejection(
+                status.HTTP_409_CONFLICT,
+                "PRICE_CHANGED",
+                "Order total changed since authorization was issued.",
+            )
+    except TrustLedgerRejection as rej:
+        _raise_rejection(
+            db,
+            user_id=user.id,
+            authorization_id=auth.id,
+            correlation_id=correlation_id,
+            event_type="order_execution_rejected",
+            rejection=rej,
+        )
+
+    assert cart is not None
+
+    if not is_secondary and auth.requires_secondary_confirmation:
+        raw_sec = generate_refresh_token()
+        auth.authorization_status = "pending_secondary"
+        auth.primary_confirmed_at = now
+        auth.human_approved_at = now
+        auth.human_approval_method = "mcp_confirmation_id"
+        auth.secondary_confirmation_token_hash = hash_refresh_token(raw_sec)
+        sec_id = create_mcp_confirmation_id(
+            authorization_id=auth.id,
+            user_id=user.id,
+            cart_id=auth.cart_id,
+            cart_version=auth.cart_version,
+            profile_version=auth.profile_version,
+            expires_at=auth.expires_at,
+            kind="secondary",
+        )
+        append_audit_event(
+            db,
+            "primary_confirmation_accepted",
+            correlation_id=correlation_id,
+            user_id=user.id,
+            authorization_id=auth.id,
+            decision_metadata={
+                "requires_secondary_confirmation": True,
+                "amount_paise": auth.amount_paise,
+                "via": "mcp_confirmation_id",
+            },
+        )
+        db.commit()
+        db.refresh(auth)
+        return _to_auth_response(auth), sec_id
+
+    if is_secondary:
+        auth.secondary_confirmed_at = now
+        auth.human_secondary_approved_at = now
+    else:
+        auth.primary_confirmed_at = now
+        auth.human_approved_at = now
+        auth.human_approval_method = "mcp_confirmation_id"
+
+    _execute_order_atomically(
+        db,
+        auth=auth,
+        cart=cart,
+        user=user,
+        correlation_id=correlation_id,
+        now=now,
+    )
+    loaded = get_authorization_with_order(db, auth.id)
+    assert loaded is not None
+    return _to_auth_response(loaded), None

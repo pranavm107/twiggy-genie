@@ -34,6 +34,9 @@ class RestaurantSummary(BaseModel):
     open_hours: str
     operating_status: OperatingStatus
     price_band: int
+    estimated_travel_minutes: int | None = None
+    eta_is_simulated: bool = True
+    eta_source: str = "simulated"
 
 
 class RestaurantListResponse(BaseModel):
@@ -68,6 +71,9 @@ class DishSummary(BaseModel):
     spice_level: int
     price_paise: int
     prep_minutes: int
+    estimated_travel_minutes: int | None = None
+    estimated_eta_minutes: int | None = None
+    eta_is_simulated: bool = True
     rating: Decimal
     availability_status: AvailabilityStatus
     allergens: list[AllergenInfo]

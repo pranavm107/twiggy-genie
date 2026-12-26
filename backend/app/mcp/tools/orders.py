@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from typing import Annotated
+from uuid import UUID
+
 from fastapi import HTTPException
 from mcp.server.mcpserver import Context, MCPServer
+from pydantic import Field, ValidationError
 
 from app.mcp.auth import authenticate_mcp_user
 from app.mcp.context import mcp_db_session
@@ -32,13 +36,16 @@ def register_order_tools(mcp: MCPServer) -> None:
         ),
     )
     def track_order(
-        params: TrackOrderInput,
+        order_id: UUID,
         ctx: Context | None = None,
     ) -> TrackOrderOutput:
         try:
+            params = TrackOrderInput(order_id=order_id)
             with mcp_db_session() as db:
                 user = authenticate_mcp_user(db, ctx)
                 return get_customer_order_detail(db, params.order_id, user)
+        except ValidationError as exc:
+            raise raise_mcp_error(MCPErrorCode.INVALID_ARGUMENT, str(exc)) from exc
         except MCPDomainError as exc:
             raise exc.to_tool_error() from exc
         except HTTPException as exc:
@@ -54,13 +61,17 @@ def register_order_tools(mcp: MCPServer) -> None:
         ),
     )
     def cancel_order(
-        params: CancelOrderInput,
+        order_id: UUID,
+        reason: Annotated[str, Field(min_length=3, max_length=255)],
         ctx: Context | None = None,
     ) -> CancelOrderOutput:
         try:
+            params = CancelOrderInput(order_id=order_id, reason=reason)
             with mcp_db_session() as db:
                 user = authenticate_mcp_user(db, ctx)
                 return cancel_customer_order(db, params.order_id, user, params.reason)
+        except ValidationError as exc:
+            raise raise_mcp_error(MCPErrorCode.INVALID_ARGUMENT, str(exc)) from exc
         except MCPDomainError as exc:
             raise exc.to_tool_error() from exc
         except HTTPException as exc:
