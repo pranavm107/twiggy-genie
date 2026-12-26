@@ -1,8 +1,9 @@
-import { apiRequest, refreshAccessToken } from "@/services/api-client";
+import {
+  API_BASE_URL,
+  apiRequest,
+  refreshAccessToken,
+} from "@/services/api-client";
 import { useAuthStore } from "@/stores/auth-store";
-
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
 export interface ToolExecutionSummary {
   tool_name: string;
@@ -150,18 +151,24 @@ export const genieService = {
     if (!token) {
       token = await refreshAccessToken();
     }
-    const resp = await fetch(
-      `${API_BASE_URL}/api/v1/conversations/${conversationId}/stream`,
-      {
+    const doFetch = (bearer: string | null) =>
+      fetch(`${API_BASE_URL}/api/v1/conversations/${conversationId}/stream`, {
         method: "POST",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
         },
         body: JSON.stringify({ content }),
+      });
+
+    let resp = await doFetch(token);
+    if (resp.status === 401) {
+      const refreshed = await refreshAccessToken();
+      if (refreshed) {
+        resp = await doFetch(refreshed);
       }
-    );
+    }
     if (!resp.ok || !resp.body) {
       throw new Error(`Genie stream failed (${resp.status}).`);
     }

@@ -37,7 +37,7 @@ export function SignupPage() {
     setServerError(null);
     try {
       await registerUser(values);
-      navigate("/profile", { replace: true });
+      navigate("/profile?onboarding=1", { replace: true });
     } catch (err) {
       setServerError(
         err instanceof ApiError

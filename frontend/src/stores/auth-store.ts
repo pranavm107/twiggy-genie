@@ -13,6 +13,7 @@ interface AuthState {
   accessToken: string | null;
   user: AuthUser | null;
   isBootstrapping: boolean;
+  sessionGeneration: number;
   setSession: (accessToken: string, user: AuthUser) => void;
   setUser: (user: AuthUser) => void;
   clearSession: () => void;
@@ -28,11 +29,22 @@ export const useAuthStore = create<AuthState>((set) => ({
   accessToken: null,
   user: null,
   isBootstrapping: true,
+  sessionGeneration: 0,
   setSession: (accessToken, user) =>
-    set({ accessToken, user, isBootstrapping: false }),
+    set((state) => ({
+      accessToken,
+      user,
+      isBootstrapping: false,
+      sessionGeneration: state.sessionGeneration + 1,
+    })),
   setUser: (user) => set({ user }),
   clearSession: () =>
-    set({ accessToken: null, user: null, isBootstrapping: false }),
+    set((state) => ({
+      accessToken: null,
+      user: null,
+      isBootstrapping: false,
+      sessionGeneration: state.sessionGeneration + 1,
+    })),
   setBootstrapping: (isBootstrapping) => set({ isBootstrapping }),
 }));
 

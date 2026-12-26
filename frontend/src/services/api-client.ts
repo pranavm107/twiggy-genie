@@ -1,7 +1,17 @@
 import { useAuthStore, type AuthUser } from "@/stores/auth-store";
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+const rawApiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+
+if (
+  import.meta.env.PROD &&
+  (!rawApiBaseUrl || rawApiBaseUrl.includes("localhost"))
+) {
+  throw new Error(
+    "VITE_API_BASE_URL must be configured to the production HTTPS API origin."
+  );
+}
+
+export const API_BASE_URL = rawApiBaseUrl || "http://localhost:8000";
 
 export class ApiError extends Error {
   status: number;
@@ -19,32 +29,62 @@ interface AuthTokenPayload {
 }
 
 let refreshPromise: Promise<string | null> | null = null;
+let refreshAbortController: AbortController | null = null;
+
+/**
+ * Cancel any in-flight refresh request and clear the shared refresh promise
+ * so a pending refresh cannot outlive a logout or session invalidation.
+ */
+export function cancelInFlightRefresh(): void {
+  if (refreshAbortController) {
+    refreshAbortController.abort();
+    refreshAbortController = null;
+  }
+  refreshPromise = null;
+}
 
 export async function refreshAccessToken(): Promise<string | null> {
   if (refreshPromise) {
     return refreshPromise;
   }
+  const startGeneration = useAuthStore.getState().sessionGeneration;
+  const controller = new AbortController();
+  refreshAbortController = controller;
+
   refreshPromise = (async () => {
     try {
       const response = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
       });
+      if (useAuthStore.getState().sessionGeneration !== startGeneration) {
+        return null;
+      }
       if (!response.ok) {
         useAuthStore.getState().clearSession();
         return null;
       }
       const data = (await response.json()) as AuthTokenPayload;
+      if (useAuthStore.getState().sessionGeneration !== startGeneration) {
+        return null;
+      }
       useAuthStore.getState().setSession(data.access_token, data.user);
       return data.access_token;
     } catch {
-      useAuthStore.getState().clearSession();
+      if (useAuthStore.getState().sessionGeneration === startGeneration) {
+        useAuthStore.getState().clearSession();
+      }
       return null;
     } finally {
-      refreshPromise = null;
+      if (refreshAbortController === controller) {
+        refreshPromise = null;
+        refreshAbortController = null;
+      }
     }
   })();
+
   return refreshPromise;
 }
 
@@ -70,7 +110,7 @@ export async function apiRequest<T>(
 
   if (response.status === 401 && retryOnUnauthorized) {
     const newToken = await refreshAccessToken();
-    if (newToken) {
+    if (newToken && useAuthStore.getState().accessToken) {
       return apiRequest<T>(path, options, false);
     }
   }

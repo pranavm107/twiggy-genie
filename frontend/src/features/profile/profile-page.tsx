@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Navbar } from "@/components/navigation/navbar";
 import { Button } from "@/components/ui/button";
 import {
@@ -42,6 +42,8 @@ function ProfileForm({
   initialProfile: UserProfile;
 }) {
   const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const isOnboarding = searchParams.get("onboarding") === "1";
   const [displayName, setDisplayName] = useState(user?.display_name ?? "");
   const [city, setCity] = useState(initialProfile.city ?? "");
   const [deliveryAddress, setDeliveryAddress] = useState(
@@ -109,6 +111,21 @@ function ProfileForm({
       }}
       className="mt-8 space-y-6 rounded-[24px] border border-oat bg-[#FFFCF7] p-8 shadow-sm"
     >
+      {isOnboarding && (
+        <div className="rounded-2xl border border-saffron/60 bg-saffron/15 p-4 text-xs text-espresso">
+          <strong>Welcome to Twiggy Genie!</strong> Set your city, delivery
+          address, dietary preference, and declared allergens so discovery and
+          TrustLedger safety checks protect every order.
+          <div className="mt-2 flex gap-3 font-semibold">
+            <Link to="/discover" className="text-coral underline">
+              Skip to Discover
+            </Link>
+            <Link to="/genie" className="text-coral underline">
+              Open Genie AI
+            </Link>
+          </div>
+        </div>
+      )}
       {saveMessage && (
         <div className="rounded-xl border border-[#2E7D5B]/30 bg-[#2E7D5B]/10 px-4 py-3 text-sm text-[#2E7D5B]">
           {saveMessage}

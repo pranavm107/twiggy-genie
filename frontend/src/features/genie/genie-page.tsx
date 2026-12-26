@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   CheckCircle2,
   MessageSquarePlus,
   Send,
@@ -9,6 +11,10 @@ import {
 } from "lucide-react";
 import { Navbar } from "@/components/navigation/navbar";
 import { Button } from "@/components/ui/button";
+import { LiveCartPanel } from "@/features/genie/live-cart-panel";
+import { LiveOrderTracker } from "@/features/genie/live-order-tracker";
+import { formatInrFromPaise } from "@/lib/utils";
+import { cartService } from "@/services/cart-service";
 import {
   genieService,
   type ConversationDetail,
@@ -16,18 +22,44 @@ import {
   type PreviewDataPayload,
 } from "@/services/genie-service";
 
-function formatInr(paise: number): string {
-  return `₹${(paise / 100).toFixed(2)}`;
-}
+const CART_MUTATING_TOOLS = new Set([
+  "add_to_cart",
+  "update_cart_item",
+  "remove_from_cart",
+]);
 
-function OrderConfirmationCard({ preview }: { preview: PreviewDataPayload }) {
+function OrderConfirmationCard({
+  preview,
+  currentCartVersion,
+  onOrderConfirmed,
+}: {
+  preview: PreviewDataPayload;
+  currentCartVersion?: number;
+  onOrderConfirmed: () => void;
+}) {
   const tx = preview.transaction_authorization;
   const [status, setStatus] = useState<string>(tx.authorization_status);
   const [orderId, setOrderId] = useState<string | null>(tx.order?.id ?? null);
+  const [orderStatus, setOrderStatus] = useState<string>(
+    tx.order?.status ?? "confirmed"
+  );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const txCartVersion = (
+    tx as PreviewDataPayload["transaction_authorization"] & {
+      cart_version?: number;
+    }
+  ).cart_version;
+  const isStale =
+    !orderId &&
+    typeof currentCartVersion === "number" &&
+    typeof txCartVersion === "number" &&
+    currentCartVersion !== txCartVersion &&
+    (status === "pending_primary" || status === "pending_secondary");
+
   async function handlePrimaryApprove() {
+    if (isStale) return;
     setBusy(true);
     setErr(null);
     try {
@@ -37,6 +69,8 @@ function OrderConfirmationCard({ preview }: { preview: PreviewDataPayload }) {
       setStatus(res.authorization_status);
       if (res.order) {
         setOrderId(res.order.id);
+        setOrderStatus(res.order.status);
+        onOrderConfirmed();
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Approval failed.");
@@ -46,6 +80,7 @@ function OrderConfirmationCard({ preview }: { preview: PreviewDataPayload }) {
   }
 
   async function handleSecondaryApprove() {
+    if (isStale) return;
     setBusy(true);
     setErr(null);
     try {
@@ -55,6 +90,8 @@ function OrderConfirmationCard({ preview }: { preview: PreviewDataPayload }) {
       setStatus(res.authorization_status);
       if (res.order) {
         setOrderId(res.order.id);
+        setOrderStatus(res.order.status);
+        onOrderConfirmed();
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Secondary approval failed.");
@@ -90,7 +127,7 @@ function OrderConfirmationCard({ preview }: { preview: PreviewDataPayload }) {
               {item.dish_name} × {item.quantity}
             </span>
             <span className="font-medium">
-              {formatInr(item.line_total_paise)}
+              {formatInrFromPaise(item.line_total_paise)}
             </span>
           </li>
         ))}
@@ -98,22 +135,39 @@ function OrderConfirmationCard({ preview }: { preview: PreviewDataPayload }) {
 
       <div className="mt-2 flex items-center justify-between text-sm font-bold text-espresso">
         <span>Server-Calculated Total</span>
-        <span>{formatInr(tx.amount_paise)}</span>
+        <span>{formatInrFromPaise(tx.amount_paise)}</span>
       </div>
 
       {err && (
         <p className="mt-2 text-xs font-medium text-[#B83B32]">{err}</p>
       )}
 
+      {isStale && (
+        <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <span>
+            Stale preview: your cart changed (v{currentCartVersion}) after this
+            preview (v{txCartVersion}). Ask Genie for a fresh order preview.
+          </span>
+        </div>
+      )}
+
       {orderId ? (
-        <div className="mt-3 flex items-center gap-2 rounded-xl bg-[#2E7D5B]/10 px-3 py-2 text-xs font-semibold text-[#2E7D5B]">
-          <CheckCircle2 className="size-4" />
-          Order confirmed! Reference: {orderId}
+        <div className="mt-3 space-y-2">
+          <div className="flex items-center gap-2 rounded-xl bg-[#2E7D5B]/10 px-3 py-2 text-xs font-semibold text-[#2E7D5B]">
+            <CheckCircle2 className="size-4" />
+            Order confirmed! Reference: {orderId}
+          </div>
+          <LiveOrderTracker
+            key={orderId}
+            orderId={orderId}
+            initialStatus={orderStatus}
+          />
         </div>
       ) : status === "pending_secondary" ? (
         <Button
           onClick={handleSecondaryApprove}
-          disabled={busy}
+          disabled={busy || isStale}
           className="mt-3 w-full"
         >
           {busy
@@ -123,7 +177,7 @@ function OrderConfirmationCard({ preview }: { preview: PreviewDataPayload }) {
       ) : status === "pending_primary" ? (
         <Button
           onClick={handlePrimaryApprove}
-          disabled={busy}
+          disabled={busy || isStale}
           className="mt-3 w-full"
         >
           {busy ? "Authorizing..." : "Confirm & Approve Order"}
@@ -134,6 +188,7 @@ function OrderConfirmationCard({ preview }: { preview: PreviewDataPayload }) {
 }
 
 export function GeniePage() {
+  const queryClient = useQueryClient();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [active, setActive] = useState<ConversationDetail | null>(null);
   const [input, setInput] = useState("");
@@ -141,6 +196,11 @@ export function GeniePage() {
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const cartQuery = useQuery({
+    queryKey: ["cart"],
+    queryFn: () => cartService.getCart(),
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -184,15 +244,15 @@ export function GeniePage() {
     }
   }
 
-  async function handleSend(e: React.FormEvent) {
-    e.preventDefault();
-    const text = input.trim();
+  async function sendMessageText(rawText: string) {
+    const text = rawText.trim();
     if (!text || isSending) return;
 
     setError(null);
     setIsSending(true);
     setStreamingText("");
     setActiveTool(null);
+    let cartMutated = false;
 
     try {
       let convId = active?.id;
@@ -202,20 +262,47 @@ export function GeniePage() {
         convId = created.id;
       }
 
-      setInput("");
+      if (rawText === input) {
+        setInput("");
+      }
       await genieService.streamMessage(convId, text, (event, data) => {
         if (event === "tool_started") {
           setActiveTool(String(data.label ?? data.tool_name ?? "Working..."));
-        } else if (event === "tool_completed" || event === "tool_failed") {
+        } else if (event === "tool_completed") {
           setActiveTool(null);
+          const toolName = String(data.tool_name ?? "");
+          if (CART_MUTATING_TOOLS.has(toolName)) {
+            cartMutated = true;
+            void queryClient.invalidateQueries({ queryKey: ["cart"] });
+          }
+        } else if (event === "tool_failed") {
+          setActiveTool(null);
+        } else if (event === "clarification_required") {
+          const q = String(data.question ?? "");
+          if (q) {
+            setStreamingText(q);
+          }
         } else if (event === "text_delta") {
           setStreamingText((prev) => prev + String(data.delta ?? ""));
+        } else if (event === "error") {
+          setError(String(data.message ?? "Genie stream error."));
         }
       });
 
       const updated = await genieService.getConversation(convId);
       setActive(updated);
       setStreamingText("");
+
+      const latestMsg = updated.messages[updated.messages.length - 1];
+      const hasCompletedCartTool = Boolean(
+        latestMsg?.tool_events?.some(
+          (te) =>
+            te.status === "completed" && CART_MUTATING_TOOLS.has(te.tool_name)
+        )
+      );
+      if (cartMutated || hasCompletedCartTool) {
+        await queryClient.invalidateQueries({ queryKey: ["cart"] });
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to send message."
@@ -226,10 +313,15 @@ export function GeniePage() {
     }
   }
 
+  async function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    await sendMessageText(input);
+  }
+
   return (
     <main className="min-h-screen bg-porcelain text-espresso">
       <Navbar />
-      <div className="container grid gap-6 py-8 lg:grid-cols-[280px_1fr]">
+      <div className="container grid gap-6 py-8 lg:grid-cols-[260px_1fr_320px]">
         <aside className="rounded-[20px] border border-oat bg-[#FFFCF7] p-4">
           <Button onClick={handleNewChat} className="w-full">
             <MessageSquarePlus className="mr-2 size-4" />
@@ -308,7 +400,13 @@ export function GeniePage() {
                   </span>
                 )}
                 {m.preview_data && (
-                  <OrderConfirmationCard preview={m.preview_data} />
+                  <OrderConfirmationCard
+                    preview={m.preview_data}
+                    currentCartVersion={cartQuery.data?.cart_version}
+                    onOrderConfirmed={() =>
+                      void queryClient.invalidateQueries({ queryKey: ["cart"] })
+                    }
+                  />
                 )}
               </div>
             ))}
@@ -341,6 +439,11 @@ export function GeniePage() {
             </Button>
           </form>
         </section>
+
+        <LiveCartPanel
+          isChatBusy={isSending}
+          onRequestPreview={() => void sendMessageText("preview my order")}
+        />
       </div>
     </main>
   );

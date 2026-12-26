@@ -1,4 +1,4 @@
-import { apiRequest } from "@/services/api-client";
+import { apiRequest, cancelInFlightRefresh } from "@/services/api-client";
 import { useAuthStore, type AuthUser } from "@/stores/auth-store";
 
 export interface AuthResponse {
@@ -65,15 +65,15 @@ export async function loginUser(input: {
 }
 
 export async function logoutUser(): Promise<void> {
-  try {
-    await apiRequest<{ message: string }>(
-      "/api/v1/auth/logout",
-      { method: "POST" },
-      false
-    );
-  } finally {
-    useAuthStore.getState().clearSession();
-  }
+  // Invalidate local session and abort any in-flight refresh immediately so a
+  // delayed refresh response cannot restore authentication after logout.
+  cancelInFlightRefresh();
+  useAuthStore.getState().clearSession();
+  await apiRequest<{ message: string }>(
+    "/api/v1/auth/logout",
+    { method: "POST" },
+    false
+  );
 }
 
 export async function updateAccount(display_name: string): Promise<AuthUser> {
