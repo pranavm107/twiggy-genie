@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 from dotenv import dotenv_values
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.rate_limit import rate_limiter
@@ -437,15 +437,28 @@ def test_full_order_lifecycle_role_auth_snapshots_sse_and_outbox(
                 select(NotificationOutbox).where(NotificationOutbox.order_id == UUID(order_id))
             ).all()
             assert len(outbox_rows) == 6
+            pre_pending = db.scalar(
+                select(func.count(NotificationOutbox.id)).where(
+                    NotificationOutbox.order_id != UUID(order_id),
+                    NotificationOutbox.status == "pending",
+                    NotificationOutbox.next_attempt_at <= datetime.now(UTC),
+                )
+            ) or 0
             for r in outbox_rows:
                 r.status = "pending"
                 r.attempts = 0
                 r.next_attempt_at = datetime.now(UTC)
             db.commit()
             fail_id = outbox_rows[0].id
-            res1 = process_pending_notifications(db, fail_ids={fail_id})
+            res1 = process_pending_notifications(
+                db, batch_size=max(20, pre_pending + 10), fail_ids={fail_id}
+            )
             assert res1["retried"] == 1
-            assert res1["delivered"] == 5
+            assert res1["delivered"] == 5 + pre_pending
+            db.expire_all()
+            assert db.get(NotificationOutbox, fail_id).status == "pending"
+            for r in outbox_rows[1:]:
+                assert db.get(NotificationOutbox, r.id).status == "delivered"
 
             # OrderLifecycleEvent append-only trigger check (UPDATE, DELETE, TRUNCATE)
             ev_row = db.scalar(

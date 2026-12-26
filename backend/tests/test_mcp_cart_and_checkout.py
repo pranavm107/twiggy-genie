@@ -326,39 +326,37 @@ async def test_mcp_cart_safety_rejections_and_cross_user_isolation(
             bad_price = await sa.call_tool(
                 "add_to_cart",
                 {
-                    "params": {
                         "dish_id": mcp_catalog_fixtures["d_ok"],
                         "quantity": 1,
                         "price_paise": 1,
-                    }
-                },
+                    },
             )
             assert bad_price.is_error
 
             # Reject closed restaurant, unavailable dish, dietary mismatch, unverified allergen
             r1 = await sa.call_tool(
-                "add_to_cart", {"params": {"dish_id": mcp_catalog_fixtures["d_closed_rest"]}}
+                "add_to_cart", {"dish_id": mcp_catalog_fixtures["d_closed_rest"]}
             )
             assert r1.is_error and "RESTAURANT_UNAVAILABLE" in r1.content[0].text
 
             r2 = await sa.call_tool(
-                "add_to_cart", {"params": {"dish_id": mcp_catalog_fixtures["d_unavail"]}}
+                "add_to_cart", {"dish_id": mcp_catalog_fixtures["d_unavail"]}
             )
             assert r2.is_error and "DISH_UNAVAILABLE" in r2.content[0].text
 
             r3 = await sa.call_tool(
-                "add_to_cart", {"params": {"dish_id": mcp_catalog_fixtures["d_nonveg"]}}
+                "add_to_cart", {"dish_id": mcp_catalog_fixtures["d_nonveg"]}
             )
             assert r3.is_error and "DIETARY_RESTRICTION_FAILED" in r3.content[0].text
 
             r4 = await sa.call_tool(
-                "add_to_cart", {"params": {"dish_id": mcp_catalog_fixtures["d_unverified"]}}
+                "add_to_cart", {"dish_id": mcp_catalog_fixtures["d_unverified"]}
             )
             assert r4.is_error and "ALLERGEN_VALIDATION_FAILED" in r4.content[0].text
 
             # Add valid dish
             ok = await sa.call_tool(
-                "add_to_cart", {"params": {"dish_id": mcp_catalog_fixtures["d_ok"], "quantity": 2}}
+                "add_to_cart", {"dish_id": mcp_catalog_fixtures["d_ok"], "quantity": 2}
             )
             assert not ok.is_error
             cart_a = json.loads(ok.content[0].text)
@@ -382,7 +380,7 @@ async def test_mcp_trustledger_checkout_secondary_confirmation_replay_and_stale_
     async with lifespan(app), _mcp_session(tok_a) as sa:
         # High-value > ₹2,000 item requires secondary confirmation
         await sa.call_tool(
-            "add_to_cart", {"params": {"dish_id": mcp_catalog_fixtures["d_high"], "quantity": 1}}
+            "add_to_cart", {"dish_id": mcp_catalog_fixtures["d_high"], "quantity": 1}
         )
         prev_res = await sa.call_tool("preview_order", {})
         assert not prev_res.is_error
@@ -396,12 +394,12 @@ async def test_mcp_trustledger_checkout_secondary_confirmation_replay_and_stale_
         assert tx_summary["requires_secondary_confirmation"] is True
 
         # Missing token -> CONFIRMATION_REQUIRED
-        no_tok = await sa.call_tool("place_order", {"params": {"authorization_id": auth_id}})
+        no_tok = await sa.call_tool("place_order", {"authorization_id": auth_id})
         assert no_tok.is_error and "CONFIRMATION_REQUIRED" in no_tok.content[0].text
 
         # Spoofed confirmed=true -> rejected
         spoof_conf = await sa.call_tool(
-            "place_order", {"params": {"authorization_id": auth_id, "confirmed": True}}
+            "place_order", {"authorization_id": auth_id, "confirmed": True}
         )
         assert spoof_conf.is_error
 
@@ -409,11 +407,9 @@ async def test_mcp_trustledger_checkout_secondary_confirmation_replay_and_stale_
         no_human = await sa.call_tool(
             "place_order",
             {
-                "params": {
                     "authorization_id": auth_id,
                     "confirmation_token": "x" * 32,
-                }
-            },
+                },
         )
         assert no_human.is_error and "CONFIRMATION_REQUIRED" in no_human.content[0].text
 
@@ -427,14 +423,14 @@ async def test_mcp_trustledger_checkout_secondary_confirmation_replay_and_stale_
         async with _mcp_session(tok_b) as sb:
             cross = await sb.call_tool(
                 "place_order",
-                {"params": {"authorization_id": auth_id, "confirmation_token": pri_tok}},
+                {"authorization_id": auth_id, "confirmation_token": pri_tok},
             )
             assert cross.is_error
 
         # Primary confirmation transitions to pending_secondary (no order created, no token leaked)
         p_res = await sa.call_tool(
             "place_order",
-            {"params": {"authorization_id": auth_id, "confirmation_token": pri_tok}},
+            {"authorization_id": auth_id, "confirmation_token": pri_tok},
         )
         assert not p_res.is_error
         p_data = json.loads(p_res.content[0].text)
@@ -446,11 +442,9 @@ async def test_mcp_trustledger_checkout_secondary_confirmation_replay_and_stale_
         no_sec_human = await sa.call_tool(
             "place_order",
             {
-                "params": {
                     "authorization_id": auth_id,
                     "secondary_confirmation_token": "y" * 32,
-                }
-            },
+                },
         )
         assert no_sec_human.is_error and "CONFIRMATION_REQUIRED" in no_sec_human.content[0].text
 
@@ -459,7 +453,7 @@ async def test_mcp_trustledger_checkout_secondary_confirmation_replay_and_stale_
         # Secondary confirmation executes order via _execute_order_atomically
         s_res = await sa.call_tool(
             "place_order",
-            {"params": {"authorization_id": auth_id, "secondary_confirmation_token": sec_tok}},
+            {"authorization_id": auth_id, "secondary_confirmation_token": sec_tok},
         )
         assert not s_res.is_error
         s_data = json.loads(s_res.content[0].text)
@@ -469,14 +463,14 @@ async def test_mcp_trustledger_checkout_secondary_confirmation_replay_and_stale_
         # Replay of consumed confirmation or re-approval -> CONFIRMATION_REPLAYED / 409
         replay = await sa.call_tool(
             "place_order",
-            {"params": {"authorization_id": auth_id, "secondary_confirmation_token": sec_tok}},
+            {"authorization_id": auth_id, "secondary_confirmation_token": sec_tok},
         )
         assert replay.is_error and "CONFIRMATION_REPLAYED" in replay.content[0].text
         _approve_via_rest(tok_a, auth_id, expected_status=409)
 
         # New cart -> preview -> human approve -> mutate price -> PRICE_CHANGED on place_order
         await sa.call_tool(
-            "add_to_cart", {"params": {"dish_id": mcp_catalog_fixtures["d_ok"], "quantity": 1}}
+            "add_to_cart", {"dish_id": mcp_catalog_fixtures["d_ok"], "quantity": 1}
         )
         prev2 = json.loads((await sa.call_tool("preview_order", {})).content[0].text)
         auth2 = prev2["transaction_authorization"]["authorization_id"]
@@ -493,7 +487,7 @@ async def test_mcp_trustledger_checkout_secondary_confirmation_replay_and_stale_
 
         price_err = await sa.call_tool(
             "place_order",
-            {"params": {"authorization_id": auth2, "confirmation_token": tok2}},
+            {"authorization_id": auth2, "confirmation_token": tok2},
         )
         assert price_err.is_error and "PRICE_CHANGED" in price_err.content[0].text
 
@@ -512,7 +506,7 @@ async def test_mcp_trustledger_checkout_secondary_confirmation_replay_and_stale_
         # Cross-authorization token reuse rejected
         cross_auth = await sa.call_tool(
             "place_order",
-            {"params": {"authorization_id": auth3, "confirmation_token": tok2}},
+            {"authorization_id": auth3, "confirmation_token": tok2},
         )
         assert cross_auth.is_error
 
@@ -526,6 +520,6 @@ async def test_mcp_trustledger_checkout_secondary_confirmation_replay_and_stale_
         _approve_via_rest(tok_a, auth3, expected_status=409)
         exp_err = await sa.call_tool(
             "place_order",
-            {"params": {"authorization_id": auth3, "confirmation_token": tok3}},
+            {"authorization_id": auth3, "confirmation_token": tok3},
         )
         assert exp_err.is_error and "PREVIEW_EXPIRED" in exp_err.content[0].text

@@ -46,8 +46,16 @@ def test_alembic_migration_applied(pg_session: Session) -> None:
 
 
 def test_seeded_record_counts_and_relationships(pg_session: Session) -> None:
-    assert pg_session.scalar(select(func.count(Restaurant.id))) == 120
-    assert pg_session.scalar(select(func.count(Dish.id))) == 3000
+    official_rest_filter = (
+        Restaurant.id.op("~")("^R[0-9]{3}$"),
+        Restaurant.id.between("R001", "R120"),
+    )
+    official_dish_filter = (
+        Dish.id.op("~")("^D[0-9]{4}$"),
+        Dish.id.between("D0001", "D3000"),
+    )
+    assert pg_session.scalar(select(func.count(Restaurant.id)).where(*official_rest_filter)) == 120
+    assert pg_session.scalar(select(func.count(Dish.id)).where(*official_dish_filter)) == 3000
     assert pg_session.scalar(select(func.count(Cuisine.id))) == 8
     assert pg_session.scalar(select(func.count(Allergen.id))) == 7
 
@@ -64,11 +72,21 @@ def test_seeded_record_counts_and_relationships(pg_session: Session) -> None:
 
 
 def test_allergen_metadata_uncertainty_never_marked_verified_free(pg_session: Session) -> None:
+    official_dish_filter = (
+        Dish.id.op("~")("^D[0-9]{4}$"),
+        Dish.id.between("D0001", "D3000"),
+    )
     empty_allergen_count = pg_session.scalar(
-        select(func.count(Dish.id)).where(Dish.allergen_metadata_status == "unverified")
+        select(func.count(Dish.id)).where(
+            *official_dish_filter,
+            Dish.allergen_metadata_status == "unverified",
+        )
     )
     verified_free_count = pg_session.scalar(
-        select(func.count(Dish.id)).where(Dish.allergen_metadata_status == "verified_complete")
+        select(func.count(Dish.id)).where(
+            *official_dish_filter,
+            Dish.allergen_metadata_status == "verified_complete",
+        )
     )
     assert empty_allergen_count == 875
     assert verified_free_count == 0

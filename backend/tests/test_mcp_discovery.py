@@ -70,7 +70,7 @@ async def test_mcp_discovery_eight_tools_and_stateless_catalog() -> None:
     async with _mcp_session() as session:
         sr = await session.call_tool(
             "search_restaurants",
-            {"params": {"city": "Bengaluru", "page_size": 3}},
+            {"city": "Bengaluru", "page_size": 3},
         )
         assert not sr.is_error
         data = json.loads(sr.content[0].text)
@@ -79,7 +79,7 @@ async def test_mcp_discovery_eight_tools_and_stateless_catalog() -> None:
 
         gm = await session.call_tool(
             "get_menu",
-            {"params": {"restaurant_id": rest_id, "page_size": 5}},
+            {"restaurant_id": rest_id, "page_size": 5},
         )
         assert not gm.is_error
         menu_data = json.loads(gm.content[0].text)
@@ -107,7 +107,7 @@ async def test_mcp_personalized_search_requires_auth() -> None:
         async with _mcp_session() as unauth_s:
             res = await unauth_s.call_tool(
                 "search_restaurants",
-                {"params": {"use_profile": True}},
+                {"use_profile": True},
             )
             assert res.is_error
             assert "AUTHENTICATION_REQUIRED" in res.content[0].text
@@ -115,7 +115,7 @@ async def test_mcp_personalized_search_requires_auth() -> None:
         async with _mcp_session(token) as auth_s:
             res_ok = await auth_s.call_tool(
                 "search_restaurants",
-                {"params": {"use_profile": True, "page_size": 2}},
+                {"use_profile": True, "page_size": 2},
             )
             assert not res_ok.is_error
     finally:

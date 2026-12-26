@@ -53,7 +53,7 @@ async def test_mcp_track_cancel_cross_user_and_concurrent_checkout(
     async with _mcp_session(tok_a) as sa:
         add1 = await sa.call_tool(
             "add_to_cart",
-            {"params": {"dish_id": mcp_catalog_fixtures["d_ok"], "quantity": 1}},
+            {"dish_id": mcp_catalog_fixtures["d_ok"], "quantity": 1},
         )
         assert not add1.is_error
         ver = json.loads(add1.content[0].text)["cart_version"]
@@ -63,22 +63,18 @@ async def test_mcp_track_cancel_cross_user_and_concurrent_checkout(
             sa.call_tool(
                 "add_to_cart",
                 {
-                    "params": {
                         "dish_id": mcp_catalog_fixtures["d_ok"],
                         "quantity": 1,
                         "expected_version": ver,
-                    }
-                },
+                    },
             ),
             sa.call_tool(
                 "add_to_cart",
                 {
-                    "params": {
                         "dish_id": mcp_catalog_fixtures["d_ok"],
                         "quantity": 1,
                         "expected_version": ver,
-                    }
-                },
+                    },
             ),
         )
         assert sum(1 for r in (r_c1, r_c2) if not r.is_error) == 1
@@ -99,11 +95,11 @@ async def test_mcp_track_cancel_cross_user_and_concurrent_checkout(
         p1, p2 = await asyncio.gather(
             sa.call_tool(
                 "place_order",
-                {"params": {"authorization_id": auth_id, "confirmation_token": tok}},
+                {"authorization_id": auth_id, "confirmation_token": tok},
             ),
             sa.call_tool(
                 "place_order",
-                {"params": {"authorization_id": auth_id, "confirmation_token": tok}},
+                {"authorization_id": auth_id, "confirmation_token": tok},
             ),
         )
         successes = [r for r in (p1, p2) if not r.is_error]
@@ -119,17 +115,17 @@ async def test_mcp_track_cancel_cross_user_and_concurrent_checkout(
             assert cnt == 1
 
         # Track order as owner
-        trk = await sa.call_tool("track_order", {"params": {"order_id": order_id}})
+        trk = await sa.call_tool("track_order", {"order_id": order_id})
         assert not trk.is_error
         assert json.loads(trk.content[0].text)["status"] == "confirmed"
 
     # Cross-user track_order & cancel_order -> RESOURCE_NOT_FOUND
     async with _mcp_session(tok_b) as sb:
-        trk_b = await sb.call_tool("track_order", {"params": {"order_id": order_id}})
+        trk_b = await sb.call_tool("track_order", {"order_id": order_id})
         assert trk_b.is_error and "RESOURCE_NOT_FOUND" in trk_b.content[0].text
 
         can_b = await sb.call_tool(
-            "cancel_order", {"params": {"order_id": order_id, "reason": "Unauthorized attempt"}}
+            "cancel_order", {"order_id": order_id, "reason": "Unauthorized attempt"}
         )
         assert can_b.is_error and "RESOURCE_NOT_FOUND" in can_b.content[0].text
 
@@ -138,7 +134,7 @@ async def test_mcp_track_cancel_cross_user_and_concurrent_checkout(
     async with _mcp_session(tok_a) as sa:
         can_a = await sa.call_tool(
             "cancel_order",
-            {"params": {"order_id": order_id, "reason": "Ordered wrong item"}},
+            {"order_id": order_id, "reason": "Ordered wrong item"},
         )
         assert not can_a.is_error
         can_data = json.loads(can_a.content[0].text)
@@ -155,6 +151,6 @@ async def test_mcp_track_cancel_cross_user_and_concurrent_checkout(
         eng.dispose()
         can_prep = await sa.call_tool(
             "cancel_order",
-            {"params": {"order_id": order_id, "reason": "Too late"}},
+            {"order_id": order_id, "reason": "Too late"},
         )
         assert can_prep.is_error and "INVALID_ORDER_STATE" in can_prep.content[0].text

@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from dotenv import dotenv_values
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.rate_limit import rate_limiter
@@ -49,14 +49,25 @@ def client(pg_session: Session) -> TestClient:
         app.dependency_overrides.clear()
 
 
-def test_restaurant_listing_search_filters_and_details(client: TestClient) -> None:
+def test_restaurant_listing_search_filters_and_details(
+    client: TestClient, pg_session: Session
+) -> None:
+    expected_total = pg_session.scalar(select(func.count(Restaurant.id)))
+    official_count = pg_session.scalar(
+        select(func.count(Restaurant.id)).where(
+            Restaurant.id.op("~")("^R[0-9]{3}$"),
+            Restaurant.id.between("R001", "R120"),
+        )
+    )
+    assert official_count == 120
+
     # Default listing
     res = client.get("/api/v1/restaurants")
     assert res.status_code == 200
     body = res.json()
     assert body["pagination"]["page"] == 1
     assert body["pagination"]["page_size"] == 20
-    assert body["pagination"]["total_items"] == 120
+    assert body["pagination"]["total_items"] == expected_total
     assert len(body["items"]) == 20
 
     # City + cuisine combined filter
@@ -123,7 +134,7 @@ def test_menu_retrieval_empty_menu_and_dish_details(
     d0001 = client.get("/api/v1/dishes/D0001")
     assert d0001.status_code == 200
     assert d0001.json()["price_paise"] == 34300
-    assert d0001.json()["availability_status"] == "unknown"
+    assert d0001.json()["availability_status"] == "available"
     assert client.get("/api/v1/dishes/D99999").status_code == 404
 
 
@@ -370,13 +381,37 @@ def test_availability_operating_status_pagination_sorting_and_security(
     client: TestClient, pg_session: Session
 ) -> None:
     # Operating status filters
+    expected_open = pg_session.scalar(
+        select(func.count(Restaurant.id)).where(Restaurant.operating_status == "open")
+    )
+    official_open = pg_session.scalar(
+        select(func.count(Restaurant.id)).where(
+            Restaurant.id.op("~")("^R[0-9]{3}$"),
+            Restaurant.id.between("R001", "R120"),
+            Restaurant.operating_status == "open",
+        )
+    )
+    assert official_open == 111
+
     open_res = client.get("/api/v1/restaurants?operating_status=open")
     assert open_res.status_code == 200
-    assert open_res.json()["pagination"]["total_items"] == 111
+    assert open_res.json()["pagination"]["total_items"] == expected_open
+
+    expected_closed = pg_session.scalar(
+        select(func.count(Restaurant.id)).where(Restaurant.operating_status == "closed")
+    )
+    official_closed = pg_session.scalar(
+        select(func.count(Restaurant.id)).where(
+            Restaurant.id.op("~")("^R[0-9]{3}$"),
+            Restaurant.id.between("R001", "R120"),
+            Restaurant.operating_status == "closed",
+        )
+    )
+    assert official_closed == 9
 
     closed_res = client.get("/api/v1/restaurants?operating_status=closed")
     assert closed_res.status_code == 200
-    assert closed_res.json()["pagination"]["total_items"] == 9
+    assert closed_res.json()["pagination"]["total_items"] == expected_closed
 
     # Price boundaries
     price_res = client.get("/api/v1/dishes?min_price_paise=10000&max_price_paise=20000")

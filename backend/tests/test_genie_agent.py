@@ -231,10 +231,14 @@ def _reg_user(client: TestClient, email: str) -> tuple[str, str]:
 
 
 def test_provider_configuration_and_tool_allowlist() -> None:
-    assert get_llm_provider(Settings(LLM_API_KEY="", LLM_BASE_URL="", LLM_MODEL="")) is None
+    assert (
+        get_llm_provider(Settings(_env_file=None, LLM_API_KEY="", LLM_BASE_URL="", LLM_MODEL=""))
+        is None
+    )
     assert (
         get_llm_provider(
             Settings(
+                _env_file=None,
                 LLM_API_KEY="test-key",
                 LLM_BASE_URL="https://api.example.com/v1",
                 LLM_MODEL="gpt-4o-mini",
@@ -576,11 +580,17 @@ async def test_genie_tool_budget_incremental_streaming_and_conversation_concurre
                 provider=_ExplodingProvider(),
             )
         db.rollback()
+        class _UnavailableProvider:
+            async def generate_turn(self, *, messages, tools):
+                from app.agent.providers.base import ProviderUnavailableError
+
+                raise ProviderUnavailableError("offline")
+
         ok_after_err, _ = await process_user_message(
             db,
             conversation_id=conv1.id,
             user=user_row,
             content="Show my cart",
-            provider=None,
+            provider=_UnavailableProvider(),
         )
         assert ok_after_err.is_fallback is True

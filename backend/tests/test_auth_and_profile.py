@@ -345,3 +345,54 @@ def test_rate_limit_returns_429(client: TestClient) -> None:
     )
     assert limited.status_code == 429
     assert "Retry-After" in limited.headers
+
+
+def test_logout_revokes_family_and_clears_cookie_with_matching_attributes(
+    client: TestClient,
+) -> None:
+    email = _unique_email("logout")
+    settings = get_settings()
+    try:
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": email,
+                "password": "StrongPassword1",
+                "display_name": "Logout User",
+            },
+        )
+        assert reg.status_code == 201
+        set_cookie_login = reg.headers.get("set-cookie", "")
+        assert f"{settings.refresh_cookie_name}=" in set_cookie_login
+        assert "HttpOnly" in set_cookie_login
+        assert "Path=/api/v1/auth" in set_cookie_login
+        assert "SameSite=lax" in set_cookie_login
+
+        old_refresh = reg.json()["refresh_token"]
+
+        # Rotate once so family has 2 tokens
+        rot = client.post("/api/v1/auth/refresh")
+        assert rot.status_code == 200
+        new_refresh = rot.json()["refresh_token"]
+
+        # Logout using cookie
+        logout_res = client.post("/api/v1/auth/logout")
+        assert logout_res.status_code == 200
+        set_cookie_logout = logout_res.headers.get("set-cookie", "")
+        assert f'{settings.refresh_cookie_name}=""' in set_cookie_logout
+        assert "Max-Age=0" in set_cookie_logout
+        assert "Path=/api/v1/auth" in set_cookie_logout
+        assert "HttpOnly" in set_cookie_logout
+        assert "SameSite=lax" in set_cookie_logout
+
+        # Both old and rotated refresh tokens must be rejected
+        assert (
+            client.post("/api/v1/auth/refresh", json={"refresh_token": old_refresh}).status_code
+            == 401
+        )
+        assert (
+            client.post("/api/v1/auth/refresh", json={"refresh_token": new_refresh}).status_code
+            == 401
+        )
+    finally:
+        _cleanup_user(email)

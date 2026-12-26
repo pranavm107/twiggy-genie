@@ -90,7 +90,7 @@ async def test_mcp_auth_rejects_missing_malformed_invalid_expired_and_revoked() 
         async with _mcp_session({"Authorization": f"Bearer {tok}"}) as s:
             spoof = await s.call_tool(
                 "add_to_cart",
-                {"params": {"dish_id": "D0001", "quantity": 1, "user_id": str(uuid4())}},
+                {"dish_id": "D0001", "quantity": 1, "user_id": str(uuid4())},
             )
             assert spoof.is_error
 
