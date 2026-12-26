@@ -23,6 +23,7 @@ from app.agent.tool_registry import (
 )
 from app.core.config import get_settings
 from app.models.auth import User
+from app.services.preference_memory_service import build_user_preference_memory
 
 
 @dataclass
@@ -32,6 +33,79 @@ class OrchestratorResult:
     preview_data: dict[str, Any] | None
     is_fallback: bool
     events: list[AgentEvent]
+
+
+def _build_profile_context(user: User, db: Session | None = None) -> str:
+    """Build a minimal, non-PII profile + historical preference context from DB."""
+    profile = getattr(user, "profile", None)
+    if profile is None:
+        base_ctx = (
+            "\nAuthenticated User Profile Context:\n"
+            "- No saved profile found; ask the user for city and dietary preferences if needed."
+        )
+    else:
+        city = profile.city or "not set"
+        diet = profile.diet_preference
+        if diet == "veg" and profile.jain_friendly:
+            diet_label = "jain (strict veg, jain_friendly=true)"
+        elif diet == "egg":
+            diet_label = "eggetarian (veg + egg allowed, no meat/fish)"
+        else:
+            diet_label = diet
+        allergens = (
+            ", ".join(profile.allergen_preferences) if profile.allergen_preferences else "none"
+        )
+        budget_inr = f"₹{profile.budget_paise // 100}" if profile.budget_paise else "not set"
+        base_ctx = (
+            "\nAuthenticated User Profile Context (authoritative from DB; "
+            "never expose raw tokens):\n"
+            f"- Saved city: {city}\n"
+            f"- Saved diet: {diet_label}\n"
+            f"- Jain-friendly required: {bool(profile.jain_friendly)}\n"
+            f"- Excluded allergens: {allergens}\n"
+            f"- Saved budget: {budget_inr}\n"
+            "Use the saved city, diet, allergens, and budget immediately with "
+            "`search_restaurants(use_profile=true)` instead of asking for details "
+            "already saved above. "
+            "If the user requests an item containing an excluded allergen, "
+            "refuse that item and suggest safe alternatives."
+        )
+
+    if db is None:
+        return base_ctx
+
+    pref = build_user_preference_memory(db, user)
+    if pref.eligible_order_count == 0:
+        return base_ctx
+
+    cuisines_str = ", ".join(pref.recurring_cuisines) if pref.recurring_cuisines else "none"
+    rest_str = (
+        ", ".join(f"{r.restaurant_name} ({r.order_count}x)" for r in pref.top_restaurants[:3])
+        if pref.top_restaurants
+        else "none"
+    )
+    usual_str = (
+        ", ".join(
+            f"{d.dish_name} from {d.restaurant_name} (₹{d.price_paise // 100}, {d.order_count}x)"
+            for d in pref.recommendable_dishes[:3]
+        )
+        if pref.recommendable_dishes
+        else "none currently open/available/safe"
+    )
+    typ_budget = f"₹{pref.typical_budget_paise // 100}" if pref.typical_budget_paise else "n/a"
+    typ_spice = str(pref.typical_spice_level) if pref.typical_spice_level is not None else "n/a"
+
+    return (
+        base_ctx
+        + "\nHistorical Preference Memory (soft guidance only; never overrides saved profile "
+        "or current explicit user request; never authorizes orders):\n"
+        f"- Eligible past orders analyzed: {pref.eligible_order_count}\n"
+        f"- Recurring cuisines: {cuisines_str}\n"
+        f"- Frequent restaurants: {rest_str}\n"
+        f"- Safe & currently available usual dishes: {usual_str}\n"
+        f"- Typical historical spend: {typ_budget}\n"
+        f"- Typical spice level (1-5): {typ_spice}\n"
+    )
 
 
 async def run_genie_turn(
@@ -58,7 +132,9 @@ async def run_genie_turn(
     await _emit(AgentEvent(event="message_start", data={"role": "assistant"}))
 
     if active_provider is None:
-        text, fb_tools, fb_preview = run_deterministic_fallback(db, user, user_message)
+        text, fb_tools, fb_preview = run_deterministic_fallback(
+            db, user, user_message, history=history
+        )
         for te in fb_tools:
             await _emit(
                 AgentEvent(
@@ -78,7 +154,8 @@ async def run_genie_turn(
             events=events,
         )
 
-    messages: list[LLMMessage] = [LLMMessage(role="system", content=GENIE_SYSTEM_INSTRUCTIONS)]
+    system_prompt = GENIE_SYSTEM_INSTRUCTIONS + _build_profile_context(user, db=db)
+    messages: list[LLMMessage] = [LLMMessage(role="system", content=system_prompt)]
     max_hist = settings.agent_max_history_messages
     for role, content in history[-max_hist:]:
         messages.append(LLMMessage(role=role, content=sanitize_untrusted_text(content)))
@@ -148,6 +225,7 @@ async def run_genie_turn(
                         LLMMessage(
                             role="tool",
                             tool_call_id=tc.id,
+                            tool_name=tc.name,
                             content=json.dumps(
                                 {
                                     "untrusted_catalogue_and_backend_data": safe_result,
@@ -165,6 +243,7 @@ async def run_genie_turn(
                         LLMMessage(
                             role="tool",
                             tool_call_id=tc.id,
+                            tool_name=tc.name,
                             content=json.dumps({"error": "TOOL_BLOCKED", "message": str(exc)}),
                         )
                     )
@@ -178,11 +257,14 @@ async def run_genie_turn(
                         LLMMessage(
                             role="tool",
                             tool_call_id=tc.id,
+                            tool_name=tc.name,
                             content=json.dumps({"error": "TOOL_FAILED", "message": str(exc)}),
                         )
                     )
     except ProviderError:
-        text, fb_tools, fb_preview = run_deterministic_fallback(db, user, user_message)
+        text, fb_tools, fb_preview = run_deterministic_fallback(
+            db, user, user_message, history=history
+        )
         all_tools = [*tool_events, *fb_tools]
         final_preview = fb_preview if fb_preview is not None else preview_data
         for te in fb_tools:
