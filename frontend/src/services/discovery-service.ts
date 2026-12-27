@@ -27,29 +27,54 @@ export interface RestaurantListResponse {
   applied_filters: Record<string, unknown>;
 }
 
+export type AllergenVerificationStatus =
+  | "verified_complete"
+  | "partial"
+  | "unverified";
+
+export type DishAllergenLinkStatus =
+  | "present_declared"
+  | "present_verified"
+  | "absent_verified"
+  | "unknown";
+
+export interface AllergenInfo {
+  code: string;
+  display_name: string;
+  status: DishAllergenLinkStatus;
+}
+
 export interface AllergenSafetySummary {
-  verification_status: "verified_complete" | "partial" | "unverified";
-  is_safe_for_declared_allergens: boolean | null;
-  safety_note: string;
+  status: AllergenVerificationStatus;
+  is_safe_for_restrictions: boolean | null;
+  verification_source?: string | null;
+  verified_at?: string | null;
+  note: string;
 }
 
 export interface DishSummary {
   id: string;
   restaurant_id: string;
+  restaurant_name?: string;
+  city?: string;
   name: string;
+  category?: string | null;
   veg_type: "veg" | "egg" | "nonveg" | "unknown";
   jain_friendly: boolean;
   spice_level: number;
   price_paise: number;
   prep_minutes: number;
+  estimated_travel_minutes?: number | null;
+  estimated_eta_minutes?: number | null;
+  eta_is_simulated?: boolean;
   rating: string | number;
   availability_status: "available" | "unavailable" | "unknown";
-  allergen_metadata_status: "verified_complete" | "partial" | "unverified";
-  allergen_safety: AllergenSafetySummary;
+  allergens?: AllergenInfo[];
+  allergen_safety?: AllergenSafetySummary | null;
 }
 
 export interface MenuCategoryGroup {
-  category: string;
+  category: string | null;
   dishes: DishSummary[];
 }
 

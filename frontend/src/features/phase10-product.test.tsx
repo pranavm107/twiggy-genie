@@ -85,11 +85,11 @@ describe("Phase 10 Product Integration Pages", () => {
               prep_minutes: 15,
               rating: "4.7",
               availability_status: "available",
-              allergen_metadata_status: "unverified",
+              allergens: [],
               allergen_safety: {
-                verification_status: "unverified",
-                is_safe_for_declared_allergens: null,
-                safety_note: "Allergen metadata is unverified; verify before ordering.",
+                status: "unverified",
+                is_safe_for_restrictions: null,
+                note: "Allergen metadata is partial or unverified; verify before ordering.",
               },
             },
           ],
@@ -120,7 +120,7 @@ describe("Phase 10 Product Integration Pages", () => {
 
     expect(await screen.findByText("Ghee Roast Dosa")).toBeInTheDocument();
     expect(
-      screen.getByText(/Allergen metadata is unverified/i)
+      screen.getByText("Allergen information has not been verified.")
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Add to Cart/i }));
     expect(addSpy).toHaveBeenCalledWith("D001", 1);

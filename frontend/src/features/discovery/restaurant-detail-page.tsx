@@ -1,12 +1,17 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Plus, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Info, Plus, ShieldCheck } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { Footer } from "@/components/layout/footer";
 import { Navbar } from "@/components/navigation/navbar";
 import { Button } from "@/components/ui/button";
 import { CardSkeleton, EmptyState } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/use-toast";
+import {
+  getAllergenStatusPresentation,
+  getKnownPresentAllergens,
+  normalizeMenuCategories,
+} from "@/features/discovery/menu-metadata";
 import { cartService } from "@/services/cart-service";
 import { discoveryService } from "@/services/discovery-service";
 
@@ -46,6 +51,9 @@ export function RestaurantDetailPage() {
   }
 
   const restaurant = menuQuery.data?.restaurant;
+  const normalizedCategories = normalizeMenuCategories(
+    menuQuery.data?.categories
+  );
 
   return (
     <div className="min-h-screen bg-porcelain text-espresso">
@@ -118,24 +126,39 @@ export function RestaurantDetailPage() {
             </section>
 
             <section className="mt-8 space-y-8">
-              {!menuQuery.data?.categories.length ? (
+              {!normalizedCategories.length ? (
                 <EmptyState
                   title="No dishes match"
                   description="Try clearing your menu filters."
                 />
               ) : (
-                menuQuery.data.categories.map((group) => (
-                  <div key={group.category}>
-                    <h2 className="font-display text-2xl capitalize">
-                      {group.category}
+                normalizedCategories.map((group) => (
+                  <div key={group.key}>
+                    <h2
+                      className={`font-display text-2xl ${
+                        group.isFallback ? "" : "capitalize"
+                      }`}
+                    >
+                      {group.label}
                     </h2>
                     <div className="mt-4 grid gap-4 md:grid-cols-2">
                       {group.dishes.map((dish) => {
-                        const verified =
-                          dish.allergen_metadata_status === "verified_complete";
+                        const allergenMeta =
+                          getAllergenStatusPresentation(dish);
+                        const knownAllergens = getKnownPresentAllergens(
+                          dish.allergens
+                        );
                         const canAdd =
                           restaurant.operating_status === "open" &&
                           dish.availability_status === "available";
+
+                        const statusStyles =
+                          allergenMeta.status === "verified_complete"
+                            ? "border-[#2E7D5B]/30 bg-[#2E7D5B]/10 text-[#1E5B40]"
+                            : allergenMeta.status === "partial"
+                              ? "border-[#B7791F]/35 bg-[#E9B957]/20 text-[#6E470B]"
+                              : "border-oat bg-porcelain text-espresso/85";
+
                         return (
                           <div
                             key={dish.id}
@@ -156,13 +179,38 @@ export function RestaurantDetailPage() {
                                 Spice {dish.spice_level}/5 · Prep{" "}
                                 {dish.prep_minutes}m · {dish.availability_status}
                               </p>
-                              <div className="mt-3 flex items-start gap-2 rounded-xl bg-porcelain px-3 py-2 text-xs">
-                                {verified ? (
-                                  <ShieldCheck className="mt-0.5 size-4 shrink-0 text-[#2E7D5B]" />
+                              <div
+                                role="status"
+                                aria-label={`Allergen metadata ${allergenMeta.badgeLabel}: ${allergenMeta.message}`}
+                                className={`mt-3 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${statusStyles}`}
+                              >
+                                {allergenMeta.status === "verified_complete" ? (
+                                  <ShieldCheck
+                                    aria-hidden="true"
+                                    className="mt-0.5 size-4 shrink-0 text-[#2E7D5B]"
+                                  />
+                                ) : allergenMeta.status === "partial" ? (
+                                  <AlertTriangle
+                                    aria-hidden="true"
+                                    className="mt-0.5 size-4 shrink-0 text-[#B7791F]"
+                                  />
                                 ) : (
-                                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-[#B7791F]" />
+                                  <Info
+                                    aria-hidden="true"
+                                    className="mt-0.5 size-4 shrink-0 text-espresso/75"
+                                  />
                                 )}
-                                <span>{dish.allergen_safety.safety_note}</span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="font-medium leading-snug">
+                                    {allergenMeta.message}
+                                  </p>
+                                  {knownAllergens.length > 0 && (
+                                    <p className="mt-1 text-[11px] opacity-90">
+                                      Known allergens:{" "}
+                                      {knownAllergens.join(", ")}
+                                    </p>
+                                  )}
+                                </div>
                               </div>
                             </div>
 
