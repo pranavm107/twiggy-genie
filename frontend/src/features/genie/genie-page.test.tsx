@@ -448,8 +448,9 @@ describe("GeniePage, LiveCartPanel & ApiError extraction", () => {
     });
     fireEvent.click(secBtn);
     expect(
-      await screen.findByText(/Order confirmed! Reference: ord-999/i)
+      await screen.findByText(/Order successfully placed/i)
     ).toBeInTheDocument();
+    expect(screen.getByText("ord-999")).toBeInTheDocument();
 
     const input = screen.getByPlaceholderText(/Ask Genie for restaurants/i);
     fireEvent.change(input, { target: { value: "something nice" } });
@@ -606,12 +607,22 @@ describe("GeniePage, LiveCartPanel & ApiError extraction", () => {
       await screen.findByTestId("live-order-tracker-ord-live-1")
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Simulated delivery lifecycle/i)
+      screen.getByText("Simulated delivery lifecycle")
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Track order/i })).toHaveAttribute(
-      "href",
-      "/orders/ord-live-1"
-    );
+    expect(
+      screen.getByText("Simulated delivery tracking")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Order progress is demonstrated using a simulated delivery lifecycle\. Live courier GPS tracking and real restaurant delivery integrations are not currently available\./i
+      )
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/Simulated ETA:/i)).toBeInTheDocument();
+    const trackLinks = screen.getAllByRole("link", { name: /Track order/i });
+    expect(trackLinks.length).toBeGreaterThanOrEqual(1);
+    for (const link of trackLinks) {
+      expect(link).toHaveAttribute("href", "/orders/ord-live-1");
+    }
     await waitFor(() => expect(getOrderSpy).toHaveBeenCalledWith("ord-live-1"));
 
     // Chat remains usable while tracking is active
@@ -833,5 +844,560 @@ describe("GeniePage, LiveCartPanel & ApiError extraction", () => {
       expect.objectContaining({ status: 404 })
     );
     useAuthStore.setState({ accessToken: null });
+  });
+
+  it("omits simulated tracking disclosure in LiveOrderTracker when is_delivery_simulated is false", async () => {
+    vi.spyOn(cartService, "getCart").mockResolvedValue(makeCart());
+    vi.spyOn(genieService, "listConversations").mockResolvedValue({
+      items: [
+        {
+          id: "c-real",
+          title: "Real Tracking Chat",
+          status: "active",
+          created_at: "2026-12-25T00:00:00Z",
+          updated_at: "2026-12-25T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(genieService, "getConversation").mockResolvedValue(
+      makeConversation({
+        id: "c-real",
+        title: "Real Tracking Chat",
+        messages: [
+          {
+            id: "m-real",
+            conversation_id: "c-real",
+            role: "assistant",
+            content: "Order placed.",
+            tool_events: null,
+            is_fallback: false,
+            created_at: "2026-12-25T00:00:00Z",
+            preview_data: {
+              order_preview: {
+                preview_id: "p-real",
+                restaurant: { id: "R001", name: "Test Kitchen", city: "Bengaluru" },
+                items: [],
+                subtotal_paise: 15000,
+                estimated_total_paise: 15000,
+                currency: "INR",
+              },
+              transaction_authorization: {
+                authorization_id: "a-real",
+                authorization_status: "consumed",
+                amount_paise: 15000,
+                currency: "INR",
+                delivery_city: "Bengaluru",
+                address_snapshot: "100ft Rd",
+                requires_secondary_confirmation: false,
+                human_approval_required: true,
+                approval_endpoint: "/api/v1/transactions/a-real/approve",
+                expires_at: "2026-12-25T01:00:00Z",
+                order: { id: "ord-real-1", status: "delivered", total_paise: 15000 },
+              },
+            },
+          },
+        ],
+      })
+    );
+    vi.spyOn(orderService, "getOrder").mockResolvedValue({
+      id: "ord-real-1",
+      authorization_id: "a-real",
+      restaurant_id: "R001",
+      restaurant_name_snapshot: "Test Kitchen",
+      delivery_city: "Bengaluru",
+      address_snapshot: "100ft Rd",
+      status: "delivered",
+      refund_status: "not_applicable",
+      subtotal_paise: 15000,
+      charges_total_paise: 0,
+      total_paise: 15000,
+      currency: "INR",
+      estimated_prep_minutes: 15,
+      estimated_delivery_at: null,
+      is_delivery_simulated: false,
+      rejection_reason: null,
+      cancellation_reason: null,
+      created_at: "2026-12-25T00:00:00Z",
+      updated_at: "2026-12-25T00:00:00Z",
+      items: [],
+      events: [],
+    });
+
+    renderGeniePage();
+    expect(
+      await screen.findByTestId("live-order-tracker-ord-real-1")
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByText("Simulated delivery tracking")
+      ).not.toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText(/Simulated delivery lifecycle/i)
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders full completed-order interface, invalidates cart and orders, and keeps completed order visible if cart refresh fails", async () => {
+    const getCartSpy = vi
+      .spyOn(cartService, "getCart")
+      .mockResolvedValueOnce(makeCart())
+      .mockRejectedValueOnce(new Error("Cart service temporarily unavailable"));
+
+    vi.spyOn(genieService, "listConversations").mockResolvedValue({
+      items: [
+        {
+          id: "c-comp",
+          title: "Completed Order Chat",
+          status: "active",
+          created_at: "2026-12-25T00:00:00Z",
+          updated_at: "2026-12-25T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(genieService, "getConversation").mockResolvedValue(
+      makeConversation({
+        id: "c-comp",
+        title: "Completed Order Chat",
+        messages: [
+          {
+            id: "m-comp",
+            conversation_id: "c-comp",
+            role: "assistant",
+            content: "Ready to confirm.",
+            tool_events: null,
+            is_fallback: false,
+            created_at: "2026-12-25T00:00:00Z",
+            preview_data: {
+              order_preview: {
+                preview_id: "p-comp",
+                restaurant: { id: "R001", name: "Chaat Hub 1", city: "Bengaluru" },
+                items: [
+                  {
+                    dish_id: "D1",
+                    dish_name: "Idli Sambar (Combo)",
+                    quantity: 1,
+                    unit_price_paise: 34300,
+                    line_total_paise: 34300,
+                  },
+                ],
+                subtotal_paise: 34300,
+                estimated_total_paise: 34300,
+                currency: "INR",
+              },
+              transaction_authorization: {
+                authorization_id: "a-comp",
+                authorization_status: "pending_primary",
+                amount_paise: 34300,
+                currency: "INR",
+                delivery_city: "Bengaluru",
+                address_snapshot: "100ft Rd",
+                requires_secondary_confirmation: false,
+                human_approval_required: true,
+                approval_endpoint: "/api/v1/transactions/a-comp/approve",
+                expires_at: "2026-12-25T01:00:00Z",
+              },
+            },
+          },
+        ],
+      })
+    );
+    vi.spyOn(genieService, "getTransactionStatus").mockResolvedValue({
+      authorization_id: "a-comp",
+      authorization_status: "pending_primary",
+      order: null,
+    });
+    vi.spyOn(genieService, "approveAndConfirmPrimary").mockResolvedValue({
+      authorization_id: "a-comp",
+      authorization_status: "consumed",
+      order: {
+        id: "ORDER-REFERENCE-123",
+        authorization_id: "a-comp",
+        restaurant_id: "R001",
+        restaurant_name_snapshot: "Chaat Hub 1",
+        status: "confirmed",
+        total_paise: 34300,
+        currency: "INR",
+        items: [
+          {
+            id: "oi-1",
+            dish_id: "D1",
+            dish_name_snapshot: "Idli Sambar (Combo)",
+            quantity: 1,
+            unit_price_paise: 34300,
+            line_total_paise: 34300,
+          },
+        ],
+        created_at: "2026-12-25T00:05:00Z",
+      },
+    });
+    vi.spyOn(orderService, "getOrder").mockResolvedValue({
+      id: "ORDER-REFERENCE-123",
+      authorization_id: "a-comp",
+      restaurant_id: "R001",
+      restaurant_name_snapshot: "Chaat Hub 1",
+      delivery_city: "Bengaluru",
+      address_snapshot: "100ft Rd",
+      status: "confirmed",
+      refund_status: "not_applicable",
+      subtotal_paise: 34300,
+      charges_total_paise: 0,
+      total_paise: 34300,
+      currency: "INR",
+      estimated_prep_minutes: 15,
+      estimated_delivery_at: "2026-12-25T00:30:00Z",
+      is_delivery_simulated: true,
+      rejection_reason: null,
+      cancellation_reason: null,
+      created_at: "2026-12-25T00:05:00Z",
+      updated_at: "2026-12-25T00:05:00Z",
+      items: [],
+      events: [],
+    });
+    vi.spyOn(orderService, "streamOrderEvents").mockResolvedValue();
+
+    renderGeniePage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Confirm & Approve Order/i })
+    );
+
+    expect(
+      await screen.findByText("Order successfully placed")
+    ).toBeInTheDocument();
+    expect(screen.getByText("Confirmed")).toBeInTheDocument();
+    expect(screen.getByText("Order placed · Completed")).toBeInTheDocument();
+    expect(screen.getByText("Chaat Hub 1")).toBeInTheDocument();
+    expect(screen.getByText("Idli Sambar (Combo) × 1")).toBeInTheDocument();
+    expect(screen.getAllByText("₹343.00").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("ORDER-REFERENCE-123")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Payment status: Not applicable to this simulated checkout\./i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Your order has been confirmed.")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Delivery progress is simulated.")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View order" })).toHaveAttribute(
+      "href",
+      "/orders/ORDER-REFERENCE-123"
+    );
+    expect(
+      screen.queryByRole("button", { name: /Confirm & Approve Order/i })
+    ).not.toBeInTheDocument();
+
+    // Cart refresh failed, so LiveCartPanel shows error + Retry while completed order remains visible
+    await waitFor(() => expect(getCartSpy).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findByText(/Cart service temporarily unavailable/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
+    expect(screen.getByText("Order successfully placed")).toBeInTheDocument();
+  });
+
+  it("hydrates consumed, expired, and revoked authorizations on refresh/reopen without restoring confirmation buttons", async () => {
+    vi.spyOn(cartService, "getCart").mockResolvedValue(
+      makeCart({ items: [], subtotal_paise: 0, estimated_total_paise: 0, cart_version: 2 })
+    );
+    vi.spyOn(genieService, "listConversations").mockResolvedValue({
+      items: [
+        {
+          id: "c-ref",
+          title: "Refreshed Chat",
+          status: "active",
+          created_at: "2026-12-25T00:00:00Z",
+          updated_at: "2026-12-25T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(genieService, "getConversation").mockResolvedValue(
+      makeConversation({
+        id: "c-ref",
+        title: "Refreshed Chat",
+        messages: [
+          {
+            id: "m-1",
+            conversation_id: "c-ref",
+            role: "assistant",
+            content: "Stale preview 1",
+            tool_events: null,
+            is_fallback: false,
+            created_at: "2026-12-25T00:00:00Z",
+            preview_data: {
+              order_preview: {
+                preview_id: "p-1",
+                restaurant: { id: "R001", name: "Chaat Hub 1", city: "Bengaluru" },
+                items: [],
+                subtotal_paise: 34300,
+                estimated_total_paise: 34300,
+                currency: "INR",
+              },
+              transaction_authorization: {
+                authorization_id: "a-stale-consumed",
+                authorization_status: "pending_primary",
+                amount_paise: 34300,
+                currency: "INR",
+                delivery_city: "Bengaluru",
+                address_snapshot: "100ft Rd",
+                requires_secondary_confirmation: false,
+                human_approval_required: true,
+                approval_endpoint: "/api/v1/transactions/a-stale-consumed/approve",
+                expires_at: "2026-12-25T01:00:00Z",
+              },
+            },
+          },
+          {
+            id: "m-2",
+            conversation_id: "c-ref",
+            role: "assistant",
+            content: "Stale preview 2",
+            tool_events: null,
+            is_fallback: false,
+            created_at: "2026-12-25T00:01:00Z",
+            preview_data: {
+              order_preview: {
+                preview_id: "p-2",
+                restaurant: { id: "R001", name: "Chaat Hub 1", city: "Bengaluru" },
+                items: [],
+                subtotal_paise: 15000,
+                estimated_total_paise: 15000,
+                currency: "INR",
+              },
+              transaction_authorization: {
+                authorization_id: "a-expired",
+                authorization_status: "pending_primary",
+                amount_paise: 15000,
+                currency: "INR",
+                delivery_city: "Bengaluru",
+                address_snapshot: "100ft Rd",
+                requires_secondary_confirmation: false,
+                human_approval_required: true,
+                approval_endpoint: "/api/v1/transactions/a-expired/approve",
+                expires_at: "2026-12-25T01:00:00Z",
+              },
+            },
+          },
+          {
+            id: "m-3",
+            conversation_id: "c-ref",
+            role: "assistant",
+            content: "Stale preview 3",
+            tool_events: null,
+            is_fallback: false,
+            created_at: "2026-12-25T00:02:00Z",
+            preview_data: {
+              order_preview: {
+                preview_id: "p-3",
+                restaurant: { id: "R001", name: "Chaat Hub 1", city: "Bengaluru" },
+                items: [],
+                subtotal_paise: 15000,
+                estimated_total_paise: 15000,
+                currency: "INR",
+              },
+              transaction_authorization: {
+                authorization_id: "a-revoked",
+                authorization_status: "pending_primary",
+                amount_paise: 15000,
+                currency: "INR",
+                delivery_city: "Bengaluru",
+                address_snapshot: "100ft Rd",
+                requires_secondary_confirmation: false,
+                human_approval_required: true,
+                approval_endpoint: "/api/v1/transactions/a-revoked/approve",
+                expires_at: "2026-12-25T01:00:00Z",
+              },
+            },
+          },
+        ],
+      })
+    );
+    vi.spyOn(genieService, "getTransactionStatus").mockImplementation(
+      async (authId) => {
+        if (authId === "a-stale-consumed") {
+          return {
+            authorization_id: "a-stale-consumed",
+            authorization_status: "consumed",
+            order: {
+              id: "ord-hydrated-1",
+              restaurant_name_snapshot: "Chaat Hub 1",
+              status: "confirmed",
+              total_paise: 34300,
+              items: [
+                {
+                  id: "oi-h1",
+                  dish_id: "D1",
+                  dish_name_snapshot: "Idli Sambar (Combo)",
+                  quantity: 1,
+                  unit_price_paise: 34300,
+                  line_total_paise: 34300,
+                },
+              ],
+            },
+          };
+        }
+        if (authId === "a-expired") {
+          return { authorization_id: "a-expired", authorization_status: "expired" };
+        }
+        return { authorization_id: "a-revoked", authorization_status: "revoked" };
+      }
+    );
+    vi.spyOn(orderService, "getOrder").mockResolvedValue({
+      id: "ord-hydrated-1",
+      authorization_id: "a-stale-consumed",
+      restaurant_id: "R001",
+      restaurant_name_snapshot: "Chaat Hub 1",
+      delivery_city: "Bengaluru",
+      address_snapshot: "100ft Rd",
+      status: "confirmed",
+      refund_status: "not_applicable",
+      subtotal_paise: 34300,
+      charges_total_paise: 0,
+      total_paise: 34300,
+      currency: "INR",
+      estimated_prep_minutes: 15,
+      estimated_delivery_at: null,
+      is_delivery_simulated: true,
+      rejection_reason: null,
+      cancellation_reason: null,
+      created_at: "2026-12-25T00:00:00Z",
+      updated_at: "2026-12-25T00:00:00Z",
+      items: [],
+      events: [],
+    });
+    vi.spyOn(orderService, "streamOrderEvents").mockResolvedValue();
+
+    renderGeniePage();
+    expect(
+      await screen.findByText("Order successfully placed")
+    ).toBeInTheDocument();
+    expect(screen.getByText("ord-hydrated-1")).toBeInTheDocument();
+    expect(screen.getByText("Expired")).toBeInTheDocument();
+    expect(screen.getByText("Revoked")).toBeInTheDocument();
+    expect(screen.getByText("Your cart is empty")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Confirm & Approve Order/i })
+    ).not.toBeInTheDocument();
+  });
+
+  it("reconciles HTTP 409 and network failures via getTransactionStatus without false success", async () => {
+    vi.spyOn(cartService, "getCart").mockResolvedValue(makeCart());
+    vi.spyOn(genieService, "listConversations").mockResolvedValue({
+      items: [
+        {
+          id: "c-err",
+          title: "Error Reconciliation Chat",
+          status: "active",
+          created_at: "2026-12-25T00:00:00Z",
+          updated_at: "2026-12-25T00:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(genieService, "getConversation").mockResolvedValue(
+      makeConversation({
+        id: "c-err",
+        title: "Error Reconciliation Chat",
+        messages: [
+          {
+            id: "m-err",
+            conversation_id: "c-err",
+            role: "assistant",
+            content: "Confirm order.",
+            tool_events: null,
+            is_fallback: false,
+            created_at: "2026-12-25T00:00:00Z",
+            preview_data: {
+              order_preview: {
+                preview_id: "p-err",
+                restaurant: { id: "R001", name: "Test Kitchen", city: "Bengaluru" },
+                items: [],
+                subtotal_paise: 15000,
+                estimated_total_paise: 15000,
+                currency: "INR",
+              },
+              transaction_authorization: {
+                authorization_id: "a-err",
+                authorization_status: "pending_primary",
+                amount_paise: 15000,
+                currency: "INR",
+                delivery_city: "Bengaluru",
+                address_snapshot: "100ft Rd",
+                requires_secondary_confirmation: false,
+                human_approval_required: true,
+                approval_endpoint: "/api/v1/transactions/a-err/approve",
+                expires_at: "2026-12-25T01:00:00Z",
+              },
+            },
+          },
+        ],
+      })
+    );
+
+    // 1. Network error while backend remains pending -> shows error, no false success
+    const getStatusSpy = vi
+      .spyOn(genieService, "getTransactionStatus")
+      .mockResolvedValue({
+        authorization_id: "a-err",
+        authorization_status: "pending_primary",
+        order: null,
+      });
+    vi.spyOn(genieService, "approveAndConfirmPrimary")
+      .mockRejectedValueOnce(new Error("Network connection lost"))
+      .mockRejectedValueOnce(new Error("Conflict: already consumed (409)"));
+
+    renderGeniePage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Confirm & Approve Order/i })
+    );
+    expect(
+      await screen.findByText(/Network connection lost/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Order successfully placed")
+    ).not.toBeInTheDocument();
+
+    // 2. Subsequent 409 where backend actually consumed and created order -> reconciles to completed state
+    getStatusSpy.mockResolvedValueOnce({
+      authorization_id: "a-err",
+      authorization_status: "consumed",
+      order: {
+        id: "ord-reconciled-1",
+        restaurant_name_snapshot: "Test Kitchen",
+        status: "confirmed",
+        total_paise: 15000,
+        items: [],
+      },
+    });
+    vi.spyOn(orderService, "getOrder").mockResolvedValue({
+      id: "ord-reconciled-1",
+      authorization_id: "a-err",
+      restaurant_id: "R001",
+      restaurant_name_snapshot: "Test Kitchen",
+      delivery_city: "Bengaluru",
+      address_snapshot: "100ft Rd",
+      status: "confirmed",
+      refund_status: "not_applicable",
+      subtotal_paise: 15000,
+      charges_total_paise: 0,
+      total_paise: 15000,
+      currency: "INR",
+      estimated_prep_minutes: 15,
+      estimated_delivery_at: null,
+      is_delivery_simulated: true,
+      rejection_reason: null,
+      cancellation_reason: null,
+      created_at: "2026-12-25T00:00:00Z",
+      updated_at: "2026-12-25T00:00:00Z",
+      items: [],
+      events: [],
+    });
+    vi.spyOn(orderService, "streamOrderEvents").mockResolvedValue();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Confirm & Approve Order/i })
+    );
+    expect(
+      await screen.findByText("Order successfully placed")
+    ).toBeInTheDocument();
+    expect(screen.getByText("ord-reconciled-1")).toBeInTheDocument();
   });
 });

@@ -19,6 +19,31 @@ export interface OrderPreviewLine {
   line_total_paise: number;
 }
 
+export interface CompletedOrderItem {
+  id: string;
+  dish_id: string;
+  dish_name_snapshot: string;
+  quantity: number;
+  unit_price_paise: number;
+  line_total_paise: number;
+}
+
+export interface CompletedOrderSummary {
+  id: string;
+  authorization_id?: string;
+  restaurant_id?: string;
+  restaurant_name_snapshot?: string;
+  delivery_city?: string;
+  address_snapshot?: string;
+  status: string;
+  subtotal_paise?: number;
+  charges_total_paise?: number;
+  total_paise: number;
+  currency?: string;
+  items?: CompletedOrderItem[];
+  created_at?: string;
+}
+
 export interface PreviewDataPayload {
   order_preview: {
     preview_id: string;
@@ -39,7 +64,7 @@ export interface PreviewDataPayload {
     human_approval_required: boolean;
     approval_endpoint: string;
     expires_at: string;
-    order?: { id: string; status: string; total_paise: number } | null;
+    order?: CompletedOrderSummary | null;
   };
 }
 
@@ -73,9 +98,13 @@ export interface ConversationListResponse {
 export interface TransactionApprovalResult {
   authorization_id: string;
   authorization_status: string;
+  requires_secondary_confirmation?: boolean;
+  expires_at?: string;
+  consumed_at?: string | null;
+  revoked_at?: string | null;
   confirmation_token?: string | null;
   secondary_confirmation_token?: string | null;
-  order?: { id: string; status: string; total_paise: number } | null;
+  order?: CompletedOrderSummary | null;
 }
 
 export const genieService = {
@@ -95,6 +124,11 @@ export const genieService = {
     apiRequest<{ status: string }>(`/api/v1/conversations/${conversationId}`, {
       method: "DELETE",
     }),
+
+  getTransactionStatus: (authorizationId: string) =>
+    apiRequest<TransactionApprovalResult>(
+      `/api/v1/transactions/${authorizationId}`
+    ),
 
   /**
    * Direct authenticated human-approval flow against TrustLedger.

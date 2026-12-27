@@ -9,6 +9,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Navbar } from "@/components/navigation/navbar";
 import { Button } from "@/components/ui/button";
 import { LiveCartPanel } from "@/features/genie/live-cart-panel";
@@ -20,6 +21,7 @@ import {
   type ConversationDetail,
   type ConversationSummary,
   type PreviewDataPayload,
+  type TransactionApprovalResult,
 } from "@/services/genie-service";
 
 const CART_MUTATING_TOOLS = new Set([
@@ -28,6 +30,20 @@ const CART_MUTATING_TOOLS = new Set([
   "remove_from_cart",
 ]);
 
+function formatOrderStatusLabel(statusValue: string): string {
+  if (statusValue === "confirmed") return "Confirmed";
+  return statusValue
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function getPreviewBadgeLabel(statusValue: string): string {
+  if (statusValue === "consumed") return "Order placed · Completed";
+  if (statusValue === "expired") return "Expired";
+  if (statusValue === "revoked") return "Revoked";
+  return statusValue;
+}
+
 function OrderConfirmationCard({
   preview,
   currentCartVersion,
@@ -35,16 +51,32 @@ function OrderConfirmationCard({
 }: {
   preview: PreviewDataPayload;
   currentCartVersion?: number;
-  onOrderConfirmed: () => void;
+  onOrderConfirmed: () => Promise<void> | void;
 }) {
+  const queryClient = useQueryClient();
   const tx = preview.transaction_authorization;
-  const [status, setStatus] = useState<string>(tx.authorization_status);
-  const [orderId, setOrderId] = useState<string | null>(tx.order?.id ?? null);
-  const [orderStatus, setOrderStatus] = useState<string>(
-    tx.order?.status ?? "confirmed"
-  );
+  const [localResult, setLocalResult] =
+    useState<TransactionApprovalResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  const txQuery = useQuery({
+    queryKey: ["transaction-authorization", tx.authorization_id],
+    queryFn: () => genieService.getTransactionStatus(tx.authorization_id),
+    enabled: Boolean(tx.authorization_id),
+    retry: false,
+  });
+
+  const status =
+    localResult?.authorization_status === "consumed"
+      ? "consumed"
+      : txQuery.data?.authorization_status ??
+        localResult?.authorization_status ??
+        tx.authorization_status;
+  const completedOrder =
+    localResult?.order ?? txQuery.data?.order ?? tx.order ?? null;
+  const isCompleted = status === "consumed" && Boolean(completedOrder);
+  const isTerminalNonConsumed = status === "expired" || status === "revoked";
 
   const txCartVersion = (
     tx as PreviewDataPayload["transaction_authorization"] & {
@@ -52,49 +84,67 @@ function OrderConfirmationCard({
     }
   ).cart_version;
   const isStale =
-    !orderId &&
+    !isCompleted &&
+    !isTerminalNonConsumed &&
     typeof currentCartVersion === "number" &&
     typeof txCartVersion === "number" &&
     currentCartVersion !== txCartVersion &&
     (status === "pending_primary" || status === "pending_secondary");
 
-  async function handlePrimaryApprove() {
-    if (isStale) return;
-    setBusy(true);
-    setErr(null);
+  async function reconcileTransactionAfterError(fallbackMessage: string) {
     try {
-      const res = await genieService.approveAndConfirmPrimary(
+      const authoritative = await genieService.getTransactionStatus(
         tx.authorization_id
       );
-      setStatus(res.authorization_status);
-      if (res.order) {
-        setOrderId(res.order.id);
-        setOrderStatus(res.order.status);
-        onOrderConfirmed();
+      queryClient.setQueryData(
+        ["transaction-authorization", tx.authorization_id],
+        authoritative
+      );
+      setLocalResult(authoritative);
+      if (authoritative.authorization_status === "consumed" && authoritative.order) {
+        setErr(null);
+        try {
+          await onOrderConfirmed();
+        } catch {
+          // Cart/order cache refresh errors are surfaced independently.
+        }
+        return;
       }
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Approval failed.");
-    } finally {
-      setBusy(false);
+      setErr(fallbackMessage);
+    } catch {
+      setErr(fallbackMessage);
     }
   }
 
-  async function handleSecondaryApprove() {
-    if (isStale) return;
+  async function handleApprove(mode: "primary" | "secondary") {
+    if (isStale || busy || isCompleted || isTerminalNonConsumed) return;
     setBusy(true);
     setErr(null);
     try {
-      const res = await genieService.approveAndConfirmSecondary(
-        tx.authorization_id
+      const res =
+        mode === "secondary"
+          ? await genieService.approveAndConfirmSecondary(tx.authorization_id)
+          : await genieService.approveAndConfirmPrimary(tx.authorization_id);
+      queryClient.setQueryData(
+        ["transaction-authorization", tx.authorization_id],
+        res
       );
-      setStatus(res.authorization_status);
+      setLocalResult(res);
       if (res.order) {
-        setOrderId(res.order.id);
-        setOrderStatus(res.order.status);
-        onOrderConfirmed();
+        try {
+          await onOrderConfirmed();
+        } catch {
+          // Completed order remains visible even if cart refresh fails.
+        }
       }
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Secondary approval failed.");
+      const fallbackMessage =
+        e instanceof Error
+          ? e.message
+          : mode === "secondary"
+            ? "Secondary approval failed."
+            : "Approval failed.";
+      await reconcileTransactionAfterError(fallbackMessage);
     } finally {
       setBusy(false);
     }
@@ -102,87 +152,178 @@ function OrderConfirmationCard({
 
   return (
     <div className="mt-3 rounded-[20px] border border-oat bg-[#FFFCF7] p-4 shadow-sm">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-espresso">
           <ShieldCheck className="size-4 text-[#2E7D5B]" />
-          TRUSTLEDGER ORDER PREVIEW
+          {isCompleted ? "HISTORICAL ORDER PREVIEW" : "TRUSTLEDGER ORDER PREVIEW"}
         </div>
-        <span className="rounded-full bg-oat/70 px-2.5 py-0.5 text-xs font-medium">
-          {status}
+        <span
+          className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+            isCompleted
+              ? "bg-[#2E7D5B]/15 text-[#2E7D5B]"
+              : isTerminalNonConsumed
+                ? "bg-amber-100 text-amber-900"
+                : "bg-oat/70 text-espresso"
+          }`}
+        >
+          {getPreviewBadgeLabel(status)}
         </span>
       </div>
 
-      <p className="mt-2 text-sm font-semibold text-espresso">
-        {preview.order_preview.restaurant.name} ·{" "}
-        {preview.transaction_authorization.delivery_city}
-      </p>
-      <p className="text-xs text-espresso/65">
-        Deliver to: {preview.transaction_authorization.address_snapshot}
-      </p>
+      {isCompleted && completedOrder ? (
+        <div className="mt-3 space-y-3">
+          <div className="rounded-2xl border border-[#2E7D5B]/25 bg-[#2E7D5B]/10 p-3.5 text-espresso">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#2E7D5B]">
+                <CheckCircle2 className="size-4 shrink-0" />
+                <span>Order successfully placed</span>
+              </div>
+              <span className="rounded-full bg-[#2E7D5B] px-2.5 py-0.5 text-xs font-semibold text-white">
+                {formatOrderStatusLabel(completedOrder.status)}
+              </span>
+            </div>
 
-      <ul className="mt-3 space-y-1 border-y border-oat/70 py-2 text-xs">
-        {preview.order_preview.items.map((item) => (
-          <li key={item.dish_id} className="flex justify-between">
-            <span>
-              {item.dish_name} × {item.quantity}
-            </span>
-            <span className="font-medium">
-              {formatInrFromPaise(item.line_total_paise)}
-            </span>
-          </li>
-        ))}
-      </ul>
+            <div className="mt-2.5 flex items-baseline justify-between gap-2 text-sm">
+              <span className="font-semibold">
+                {completedOrder.restaurant_name_snapshot ??
+                  preview.order_preview.restaurant.name}
+              </span>
+              <span className="font-bold">
+                {formatInrFromPaise(completedOrder.total_paise)}
+              </span>
+            </div>
 
-      <div className="mt-2 flex items-center justify-between text-sm font-bold text-espresso">
-        <span>Server-Calculated Total</span>
-        <span>{formatInrFromPaise(tx.amount_paise)}</span>
-      </div>
+            {completedOrder.items && completedOrder.items.length > 0 && (
+              <ul className="mt-2 space-y-1 border-y border-[#2E7D5B]/15 py-2 text-xs">
+                {completedOrder.items.map((item) => (
+                  <li key={item.id} className="flex justify-between gap-2">
+                    <span>
+                      {item.dish_name_snapshot} × {item.quantity}
+                    </span>
+                    <span className="font-medium">
+                      {formatInrFromPaise(item.line_total_paise)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
 
-      {err && (
-        <p className="mt-2 text-xs font-medium text-[#B83B32]">{err}</p>
-      )}
+            <div className="mt-2 space-y-1 text-xs text-espresso/80">
+              <p>
+                Order reference:{" "}
+                <span className="font-mono font-semibold text-espresso">
+                  {completedOrder.id}
+                </span>
+              </p>
+              <p>
+                Payment status: Not applicable to this simulated checkout.
+              </p>
+              <p className="font-medium text-espresso">
+                Your order has been confirmed.
+              </p>
+              <p>Delivery progress is simulated.</p>
+            </div>
 
-      {isStale && (
-        <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-          <span>
-            Stale preview: your cart changed (v{currentCartVersion}) after this
-            preview (v{txCartVersion}). Ask Genie for a fresh order preview.
-          </span>
-        </div>
-      )}
-
-      {orderId ? (
-        <div className="mt-3 space-y-2">
-          <div className="flex items-center gap-2 rounded-xl bg-[#2E7D5B]/10 px-3 py-2 text-xs font-semibold text-[#2E7D5B]">
-            <CheckCircle2 className="size-4" />
-            Order confirmed! Reference: {orderId}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Link
+                to={`/orders/${completedOrder.id}`}
+                className="inline-flex items-center justify-center rounded-xl border border-oat bg-[#FFFCF7] px-3 py-1.5 text-xs font-semibold text-espresso transition hover:border-coral"
+              >
+                View order
+              </Link>
+              <Link
+                to={`/orders/${completedOrder.id}`}
+                className="inline-flex items-center justify-center rounded-xl bg-coral px-3 py-1.5 text-xs font-semibold transition hover:bg-[#AD4029]"
+              >
+                <span className="text-white">Track order</span>
+              </Link>
+            </div>
           </div>
+
           <LiveOrderTracker
-            key={orderId}
-            orderId={orderId}
-            initialStatus={orderStatus}
+            key={completedOrder.id}
+            orderId={completedOrder.id}
+            initialStatus={completedOrder.status}
           />
         </div>
-      ) : status === "pending_secondary" ? (
-        <Button
-          onClick={handleSecondaryApprove}
-          disabled={busy || isStale}
-          className="mt-3 w-full"
-        >
-          {busy
-            ? "Authorizing high-value order..."
-            : "Approve Secondary Confirmation (> ₹2,000)"}
-        </Button>
-      ) : status === "pending_primary" ? (
-        <Button
-          onClick={handlePrimaryApprove}
-          disabled={busy || isStale}
-          className="mt-3 w-full"
-        >
-          {busy ? "Authorizing..." : "Confirm & Approve Order"}
-        </Button>
-      ) : null}
+      ) : (
+        <>
+          <p className="mt-2 text-sm font-semibold text-espresso">
+            {preview.order_preview.restaurant.name} ·{" "}
+            {preview.transaction_authorization.delivery_city}
+          </p>
+          <p className="text-xs text-espresso/65">
+            Deliver to: {preview.transaction_authorization.address_snapshot}
+          </p>
+
+          <ul className="mt-3 space-y-1 border-y border-oat/70 py-2 text-xs">
+            {preview.order_preview.items.map((item) => (
+              <li key={item.dish_id} className="flex justify-between">
+                <span>
+                  {item.dish_name} × {item.quantity}
+                </span>
+                <span className="font-medium">
+                  {formatInrFromPaise(item.line_total_paise)}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="mt-2 flex items-center justify-between text-sm font-bold text-espresso">
+            <span>Server-Calculated Total</span>
+            <span>{formatInrFromPaise(tx.amount_paise)}</span>
+          </div>
+
+          {err && (
+            <p className="mt-2 text-xs font-medium text-[#B83B32]">{err}</p>
+          )}
+
+          {isStale && (
+            <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              <span>
+                Stale preview: your cart changed (v{currentCartVersion}) after
+                this preview (v{txCartVersion}). Ask Genie for a fresh order
+                preview.
+              </span>
+            </div>
+          )}
+
+          {status === "expired" ? (
+            <p className="mt-3 rounded-xl border border-oat bg-porcelain px-3 py-2 text-xs text-espresso/75">
+              This order authorization has expired. Ask Genie for a fresh order
+              preview to place an order.
+            </p>
+          ) : status === "revoked" ? (
+            <p className="mt-3 rounded-xl border border-oat bg-porcelain px-3 py-2 text-xs text-espresso/75">
+              This order authorization was revoked because the cart changed or
+              it was superseded.
+            </p>
+          ) : status === "consumed" ? (
+            <p className="mt-3 rounded-xl border border-oat bg-porcelain px-3 py-2 text-xs text-espresso/75">
+              Order placed. This authorization has already been consumed.
+            </p>
+          ) : status === "pending_secondary" ? (
+            <Button
+              onClick={() => void handleApprove("secondary")}
+              disabled={busy || isStale}
+              className="mt-3 w-full"
+            >
+              {busy
+                ? "Authorizing high-value order..."
+                : "Approve Secondary Confirmation (> ₹2,000)"}
+            </Button>
+          ) : status === "pending_primary" ? (
+            <Button
+              onClick={() => void handleApprove("primary")}
+              disabled={busy || isStale}
+              className="mt-3 w-full"
+            >
+              {busy ? "Authorizing..." : "Confirm & Approve Order"}
+            </Button>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }
@@ -403,9 +544,12 @@ export function GeniePage() {
                   <OrderConfirmationCard
                     preview={m.preview_data}
                     currentCartVersion={cartQuery.data?.cart_version}
-                    onOrderConfirmed={() =>
-                      void queryClient.invalidateQueries({ queryKey: ["cart"] })
-                    }
+                    onOrderConfirmed={async () => {
+                      await Promise.all([
+                        queryClient.invalidateQueries({ queryKey: ["cart"] }),
+                        queryClient.invalidateQueries({ queryKey: ["orders"] }),
+                      ]);
+                    }}
                   />
                 )}
               </div>

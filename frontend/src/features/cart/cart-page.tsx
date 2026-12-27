@@ -127,7 +127,10 @@ export function CartPage() {
       setTxAuth({ ...txAuth, ...res });
       if (res.authorization_status === "consumed") {
         showToast("Order placed and confirmed by TrustLedger!", "success");
-        await queryClient.invalidateQueries({ queryKey: ["cart"] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["cart"] }),
+          queryClient.invalidateQueries({ queryKey: ["orders"] }),
+        ]);
       }
     } catch (err) {
       showToast(
@@ -149,7 +152,10 @@ export function CartPage() {
       setTxAuth({ ...txAuth, ...res });
       if (res.authorization_status === "consumed") {
         showToast("High-value order confirmed by TrustLedger!", "success");
-        await queryClient.invalidateQueries({ queryKey: ["cart"] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["cart"] }),
+          queryClient.invalidateQueries({ queryKey: ["orders"] }),
+        ]);
       }
     } catch (err) {
       showToast(
@@ -180,20 +186,54 @@ export function CartPage() {
               description="Please check your session or try again."
             />
           ) : !cart || !cart.items.length ? (
-            <EmptyState
-              title="Your cart is empty"
-              description="Explore restaurants or ask Genie to recommend safe dishes."
-              action={
-                <div className="flex justify-center gap-3">
-                  <Link to="/discover">
-                    <Button>Browse restaurants</Button>
-                  </Link>
-                  <Link to="/genie">
-                    <Button variant="outline">Ask Genie</Button>
-                  </Link>
+            <div className="space-y-6">
+              {txAuth?.order && (
+                <div className="rounded-[24px] border border-[#2E7D5B]/25 bg-[#2E7D5B]/10 p-6 text-espresso">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-base font-bold text-[#2E7D5B]">
+                      <CheckCircle2 className="size-5" />
+                      <span>Order successfully placed</span>
+                    </div>
+                    <span className="rounded-full bg-[#2E7D5B] px-3 py-0.5 text-xs font-semibold text-white">
+                      Confirmed
+                    </span>
+                  </div>
+                  <p className="mt-2 text-sm">
+                    Order reference:{" "}
+                    <span className="font-mono font-semibold">
+                      {txAuth.order.id}
+                    </span>{" "}
+                    · {formatInrFromPaise(txAuth.order.total_paise)}
+                  </p>
+                  <p className="mt-1 text-xs text-espresso/75">
+                    Payment status: Not applicable to this simulated checkout.
+                    Delivery progress is simulated.
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-3">
+                    <Link to={`/orders/${txAuth.order.id}`}>
+                      <Button variant="outline">View order</Button>
+                    </Link>
+                    <Link to={`/orders/${txAuth.order.id}`}>
+                      <Button>Track order</Button>
+                    </Link>
+                  </div>
                 </div>
-              }
-            />
+              )}
+              <EmptyState
+                title="Your cart is empty"
+                description="Explore restaurants or ask Genie to recommend safe dishes."
+                action={
+                  <div className="flex justify-center gap-3">
+                    <Link to="/discover">
+                      <Button>Browse restaurants</Button>
+                    </Link>
+                    <Link to="/genie">
+                      <Button variant="outline">Ask Genie</Button>
+                    </Link>
+                  </div>
+                }
+              />
+            </div>
           ) : (
             <div className="grid gap-8 lg:grid-cols-[1fr_420px]">
               <section className="space-y-4 rounded-[24px] border border-oat bg-[#FFFCF7] p-6">
