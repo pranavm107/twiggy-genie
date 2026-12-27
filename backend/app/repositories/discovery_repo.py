@@ -6,6 +6,7 @@ from typing import Literal
 from sqlalchemy import and_, asc, case, desc, exists, false, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.core.allergens import normalize_allergen_set
 from app.models.catalog import Allergen, Cuisine, Dish, DishAllergen, Restaurant
 from app.services.delivery_simulation_service import estimate_restaurant_travel
 
@@ -220,9 +221,7 @@ def _build_dish_filters(db: Session, query: DishQuery) -> list:
     # A dish is only eligible when allergen_metadata_status == 'verified_complete'
     # AND every restricted allergen has an explicit 'absent_verified' link.
     if query.excluded_allergens:
-        restricted = sorted(
-            {code.strip().lower() for code in query.excluded_allergens if code.strip()}
-        )
+        restricted = normalize_allergen_set(query.excluded_allergens)
         if restricted:
             filters.append(Dish.allergen_metadata_status == "verified_complete")
             for code in restricted:

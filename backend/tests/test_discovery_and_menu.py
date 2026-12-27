@@ -277,19 +277,28 @@ def test_allergen_fail_closed_enforcement_on_discovery_and_profile(
     )
     pg_session.flush()
 
-    # Public dish search with exclude_allergens=peanut -> ONLY D9701 passes
+    # Public dish search with exclude_allergens=peanut -> D9701 passes;
+    # synthetic unsafe/unknown fixtures (D9702, D9703, D9704, D9705) & D0001/D0010 are excluded
     res = client.get("/api/v1/dishes?restaurant_id=R001&exclude_allergens=peanut")
     assert res.status_code == 200
     returned_ids = [d["id"] for d in res.json()["items"]]
-    assert returned_ids == ["D9701"]
-    assert res.json()["items"][0]["allergen_safety"]["is_safe_for_restrictions"] is True
+    assert "D9701" in returned_ids
+    for blocked_id in ("D9702", "D9703", "D9704", "D9705", "D0001", "D0010"):
+        assert blocked_id not in returned_ids
+    assert all(
+        d["allergen_safety"]["is_safe_for_restrictions"] is True
+        for d in res.json()["items"]
+    )
 
-    # Multiple allergen restrictions (peanut + dairy): D9701 still passes (both absent_verified)
+    # Multiple allergen restrictions (peanut + dairy): D9701 passes; blocked fixtures excluded
     multi = client.get(
         "/api/v1/dishes?restaurant_id=R001&exclude_allergens=peanut&exclude_allergens=dairy"
     )
     assert multi.status_code == 200
-    assert [d["id"] for d in multi.json()["items"]] == ["D9701"]
+    multi_ids = [d["id"] for d in multi.json()["items"]]
+    assert "D9701" in multi_ids
+    for blocked_id in ("D9702", "D9703", "D9704", "D9705", "D0001", "D0010"):
+        assert blocked_id not in multi_ids
 
 
 def test_personalized_discovery_auth_and_cannot_weaken_allergens() -> None:

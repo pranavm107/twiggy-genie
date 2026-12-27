@@ -594,3 +594,124 @@ async def test_genie_tool_budget_incremental_streaming_and_conversation_concurre
             provider=_UnavailableProvider(),
         )
         assert ok_after_err.is_fallback is True
+
+
+@pytest.mark.asyncio
+async def test_genie_deterministic_chat_yes_confirmation_and_guardrails(genie_fixtures) -> None:
+    """Exact 'yes' executes a valid pending preview via TrustLedger, blocking replay/stale/>2000."""
+    fixtures = genie_fixtures
+    client = TestClient(app)
+    with SessionLocal() as db:
+        tok, uid = _reg_user(client, fixtures["u1"])
+        ha = {"Authorization": f"Bearer {tok}"}
+        user_row = db.get(User, UUID(uid))
+        assert user_row is not None
+
+        # 1. Add safe dish and preview via Genie
+        add_r = client.post(
+            "/api/v1/cart/items",
+            headers=ha,
+            json={"dish_id": fixtures["did"], "quantity": 1},
+        )
+        assert add_r.status_code == 200
+
+        conv_r = client.post("/api/v1/conversations", headers=ha, json={"title": "Yes Confirm"})
+        assert conv_r.status_code == 201
+        cid = UUID(conv_r.json()["id"])
+
+        class _PreviewOnlyProvider:
+            async def generate_turn(self, *, messages, tools):
+                if messages[-1].role == "tool":
+                    return LLMResponse(
+                        content="Preview ready. Reply yes to confirm.", tool_calls=[]
+                    )
+                return LLMResponse(
+                    content="",
+                    tool_calls=[LLMToolCall(id="p1", name="preview_order", arguments={})],
+                )
+
+        prev_msg, _ = await process_user_message(
+            db,
+            conversation_id=cid,
+            user=user_row,
+            content="Preview my order",
+            provider=_PreviewOnlyProvider(),
+        )
+        assert prev_msg.preview_data is not None
+
+        # 2. Exact "yes" confirms and places order once
+        yes_msg, _ = await process_user_message(
+            db,
+            conversation_id=cid,
+            user=user_row,
+            content="yes",
+            provider=_PreviewOnlyProvider(),
+        )
+        assert "Order confirmed!" in yes_msg.content
+        orders_after_yes = client.get("/api/v1/orders", headers=ha).json()["items"]
+        assert len(orders_after_yes) == 1
+
+        # 3. Replay "yes" on the same conversation does not place a second order
+        replay_msg, _ = await process_user_message(
+            db,
+            conversation_id=cid,
+            user=user_row,
+            content="yes",
+            provider=_PreviewOnlyProvider(),
+        )
+        assert "Order confirmed!" not in replay_msg.content
+        assert len(client.get("/api/v1/orders", headers=ha).json()["items"]) == 1
+
+        # 4. Stale cart after preview -> "yes" rejected
+        client.post(
+            "/api/v1/cart/items",
+            headers=ha,
+            json={"dish_id": fixtures["did"], "quantity": 1},
+        )
+        prev_msg2, _ = await process_user_message(
+            db,
+            conversation_id=cid,
+            user=user_row,
+            content="Preview again",
+            provider=_PreviewOnlyProvider(),
+        )
+        assert prev_msg2.preview_data is not None
+        client.post(
+            "/api/v1/cart/items",
+            headers=ha,
+            json={"dish_id": fixtures["did"], "quantity": 1},
+        )
+        stale_msg, _ = await process_user_message(
+            db,
+            conversation_id=cid,
+            user=user_row,
+            content="confirm",
+            provider=_PreviewOnlyProvider(),
+        )
+        assert "could not place that order" in stale_msg.content.lower()
+        assert len(client.get("/api/v1/orders", headers=ha).json()["items"]) == 1
+
+        # 5. High-value > 2000 -> "yes" stops at pending_secondary
+        client.delete("/api/v1/cart", headers=ha)
+        client.post(
+            "/api/v1/cart/items",
+            headers=ha,
+            json={"dish_id": fixtures["did_high"], "quantity": 1},
+        )
+        prev_high, _ = await process_user_message(
+            db,
+            conversation_id=cid,
+            user=user_row,
+            content="Preview high value",
+            provider=_PreviewOnlyProvider(),
+        )
+        assert prev_high.preview_data is not None
+        sec_msg, _ = await process_user_message(
+            db,
+            conversation_id=cid,
+            user=user_row,
+            content="yes",
+            provider=_PreviewOnlyProvider(),
+        )
+        assert "exceeds ₹2,000" in sec_msg.content
+        assert len(client.get("/api/v1/orders", headers=ha).json()["items"]) == 1

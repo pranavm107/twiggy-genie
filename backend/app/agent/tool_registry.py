@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from sqlalchemy.orm import Session
 
 from app.agent.safety import redact_sensitive_fields
+from app.core.allergens import normalize_allergen_set
 from app.mcp.errors import map_http_exception_to_tool_error
 from app.mcp.schemas import (
     AddToCartInput,
@@ -290,12 +291,7 @@ def execute_genie_tool(
                     status_code=422,
                     detail="Request jain_friendly=false cannot weaken your saved Jain preference.",
                 )
-            merged_allergens = tuple(
-                sorted(
-                    {a.strip().lower() for a in allergen_prefs if a.strip()}
-                    | {a.strip().lower() for a in params.exclude_allergens if a.strip()}
-                )
-            )
+            merged_allergens = normalize_allergen_set([*allergen_prefs, *params.exclude_allergens])
             if params.use_profile and params.min_price_paise is None and user_in_db:
                 res = discover_personalized_dishes(
                     db,
@@ -366,11 +362,8 @@ def execute_genie_tool(
             effective_jain = (
                 True if profile.jain_friendly else params.jain_friendly
             )
-            merged_allergens = tuple(
-                sorted(
-                    {a.strip().lower() for a in profile.allergen_preferences if a.strip()}
-                    | {a.strip().lower() for a in params.exclude_allergens if a.strip()}
-                )
+            merged_allergens = normalize_allergen_set(
+                [*profile.allergen_preferences, *params.exclude_allergens]
             )
             res = get_restaurant_menu(
                 db,

@@ -221,9 +221,16 @@ async def test_w6_search_dishes_internal_only_and_enforces_profile_safety() -> N
             assert all(d["price_paise"] <= 35000 for d in res_ok["items"])
             assert all(d["estimated_eta_minutes"] <= 30 for d in res_ok["items"])
 
-            # Fail-closed allergen check blocks unverified/partial dishes even if LLM omits filter
+            # Fail-closed allergen check enforces profile peanut exclusion even if LLM omits it:
+            # only verified_complete peanut-absent veg dishes are returned (never D0001/D0010).
             res_allg = execute_genie_tool(db, u_allg, "search_dishes", {"city": "Bengaluru"})
-            assert len(res_allg["items"]) == 0
+            assert len(res_allg["items"]) > 0
+            assert all(d["veg_type"] == "veg" for d in res_allg["items"])
+            assert all(
+                d["allergen_safety"]["is_safe_for_restrictions"] is True
+                for d in res_allg["items"]
+            )
+            assert all(d["id"] not in ("D0001", "D0010") for d in res_allg["items"])
     finally:
         _cleanup_eval_users(created_uids)
 

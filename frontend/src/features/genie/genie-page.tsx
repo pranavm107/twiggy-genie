@@ -415,6 +415,13 @@ export function GeniePage() {
           if (CART_MUTATING_TOOLS.has(toolName)) {
             cartMutated = true;
             void queryClient.invalidateQueries({ queryKey: ["cart"] });
+          } else if (toolName === "place_order") {
+            cartMutated = true;
+            void queryClient.invalidateQueries({ queryKey: ["cart"] });
+            void queryClient.invalidateQueries({ queryKey: ["orders"] });
+            void queryClient.invalidateQueries({
+              queryKey: ["transaction-authorization"],
+            });
           }
         } else if (event === "tool_failed") {
           setActiveTool(null);
@@ -438,11 +445,19 @@ export function GeniePage() {
       const hasCompletedCartTool = Boolean(
         latestMsg?.tool_events?.some(
           (te) =>
-            te.status === "completed" && CART_MUTATING_TOOLS.has(te.tool_name)
+            te.status === "completed" &&
+            (CART_MUTATING_TOOLS.has(te.tool_name) ||
+              te.tool_name === "place_order")
         )
       );
       if (cartMutated || hasCompletedCartTool) {
-        await queryClient.invalidateQueries({ queryKey: ["cart"] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["cart"] }),
+          queryClient.invalidateQueries({ queryKey: ["orders"] }),
+          queryClient.invalidateQueries({
+            queryKey: ["transaction-authorization"],
+          }),
+        ]);
       }
     } catch (err) {
       setError(

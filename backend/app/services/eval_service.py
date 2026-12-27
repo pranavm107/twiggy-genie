@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from app.core.allergens import normalize_allergen_code
 from app.core.security import create_access_token, hash_password
 from app.models.auth import SecurityAuditEvent, User, UserProfile
 from app.schemas.eval import EvalDiet, EvalTokenRequest, EvalTokenResponse
@@ -19,25 +20,6 @@ _DIET_MAPPING: dict[EvalDiet, tuple[str, bool]] = {
     "nonveg": ("nonveg", False),
 }
 
-_ALLERGEN_ALIASES: dict[str, str] = {
-    "peanuts": "peanut",
-    "peanut": "peanut",
-    "tree_nuts": "tree_nut",
-    "tree nuts": "tree_nut",
-    "tree-nut": "tree_nut",
-    "tree_nut": "tree_nut",
-    "nuts": "tree_nut",
-    "eggs": "egg",
-    "egg": "egg",
-    "milk": "dairy",
-    "dairy": "dairy",
-    "wheat": "gluten",
-    "gluten": "gluten",
-    "soya": "soy",
-    "soy": "soy",
-    "shellfish": "shellfish",
-}
-
 
 def map_eval_diet(diet: EvalDiet) -> tuple[str, bool]:
     """Map official evaluation diet into internal (diet_preference, jain_friendly)."""
@@ -46,8 +28,7 @@ def map_eval_diet(diet: EvalDiet) -> tuple[str, bool]:
 
 def normalize_eval_allergen(raw: str) -> str:
     """Map common evaluation allergen names (e.g. 'peanuts') to canonical DB codes."""
-    cleaned = raw.strip().lower()
-    return _ALLERGEN_ALIASES.get(cleaned, cleaned)
+    return normalize_allergen_code(raw)
 
 
 def issue_evaluation_token(

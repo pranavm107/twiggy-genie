@@ -14,7 +14,7 @@ from sqlalchemy import desc, func, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from app.agent.events import AgentEvent
-from app.agent.orchestrator import run_genie_turn
+from app.agent.orchestrator import OrchestratorResult, run_genie_turn
 from app.agent.providers.base import LLMProvider
 from app.agent.safety import redact_sensitive_fields, sanitize_untrusted_text
 from app.agent.schemas import (
@@ -28,6 +28,140 @@ from app.database.session import engine
 from app.models.auth import User
 from app.models.conversation import Conversation, ConversationMessage
 from app.schemas.discovery import PaginationMeta
+from app.schemas.transaction import TransactionConfirmRequest
+from app.services.transaction_authorization_service import (
+    approve_transaction_by_human,
+    confirm_primary_authorization,
+)
+
+_EXACT_AFFIRMATIVES = frozenset({"yes", "yes.", "yes!", "confirm", "confirm order"})
+
+
+async def _try_deterministic_chat_confirmation(
+    db: Session,
+    *,
+    user: User,
+    prior_messages: list[ConversationMessage],
+    cleaned_input: str,
+    on_event: Callable[[AgentEvent], Awaitable[None]] | None = None,
+) -> OrchestratorResult | None:
+    """Execute a pending preview deterministically via TrustLedger on exact 'yes'/'confirm'."""
+    if cleaned_input.strip().lower() not in _EXACT_AFFIRMATIVES:
+        return None
+
+    prev_assistant = next(
+        (m for m in reversed(prior_messages) if m.role == "assistant"),
+        None,
+    )
+    if prev_assistant is None or not prev_assistant.preview_data:
+        return None
+
+    tx_summary = prev_assistant.preview_data.get("transaction_authorization")
+    if not isinstance(tx_summary, dict) or not tx_summary.get("authorization_id"):
+        return None
+
+    try:
+        auth_id = UUID(str(tx_summary["authorization_id"]))
+    except ValueError:
+        return None
+
+    events: list[AgentEvent] = []
+
+    async def _emit(ev: AgentEvent) -> None:
+        events.append(ev)
+        if on_event is not None:
+            await on_event(ev)
+
+    await _emit(AgentEvent(event="message_start", data={"role": "assistant"}))
+
+    tool_events: list[ToolExecutionSummary] = []
+    try:
+        approved = approve_transaction_by_human(db, user, auth_id)
+        if not approved.confirmation_token:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Confirmation token was not issued for this authorization.",
+            )
+        confirmed = confirm_primary_authorization(
+            db,
+            user,
+            auth_id,
+            TransactionConfirmRequest(confirmation_token=approved.confirmation_token),
+        )
+    except HTTPException as exc:
+        detail = exc.detail
+        err_msg = (
+            str(detail.get("message"))
+            if isinstance(detail, dict) and detail.get("message")
+            else str(detail)
+        )
+        summary = ToolExecutionSummary(
+            tool_name="place_order",
+            status="failed",
+            summary=err_msg,
+        )
+        tool_events.append(summary)
+        await _emit(AgentEvent(event="tool_failed", data=summary.model_dump()))
+        reply = (
+            f"I could not place that order because the pending preview could not be confirmed: "
+            f"{err_msg} Please request a fresh preview if you still want to order."
+        )
+        await _emit(AgentEvent(event="text_delta", data={"delta": reply}))
+        await _emit(AgentEvent(event="message_completed", data={"is_fallback": False}))
+        return OrchestratorResult(
+            content=reply,
+            tool_events=tool_events,
+            preview_data=None,
+            is_fallback=False,
+            events=events,
+        )
+
+    if confirmed.authorization_status == "pending_secondary":
+        summary = ToolExecutionSummary(
+            tool_name="place_order",
+            status="completed",
+            summary="Primary confirmation recorded; secondary high-value confirmation required.",
+        )
+        tool_events.append(summary)
+        await _emit(AgentEvent(event="tool_completed", data=summary.model_dump()))
+        reply = (
+            "Your primary confirmation is recorded, but this order exceeds ₹2,000. "
+            "Please click the high-value secondary confirmation button in the preview card "
+            "to place the order."
+        )
+        await _emit(AgentEvent(event="text_delta", data={"delta": reply}))
+        await _emit(AgentEvent(event="message_completed", data={"is_fallback": False}))
+        return OrchestratorResult(
+            content=reply,
+            tool_events=tool_events,
+            preview_data=None,
+            is_fallback=False,
+            events=events,
+        )
+
+    order = confirmed.order
+    assert order is not None
+    summary = ToolExecutionSummary(
+        tool_name="place_order",
+        status="completed",
+        summary=f"Order {order.id} confirmed via TrustLedger.",
+    )
+    tool_events.append(summary)
+    await _emit(AgentEvent(event="tool_completed", data=summary.model_dump()))
+    total_inr = order.total_paise / 100
+    reply = (
+        f"Order confirmed! Your order #{order.id} from {order.restaurant_name_snapshot} "
+        f"for ₹{total_inr:.2f} is now {order.status}."
+    )
+    await _emit(AgentEvent(event="text_delta", data={"delta": reply}))
+    await _emit(AgentEvent(event="message_completed", data={"is_fallback": False}))
+    return OrchestratorResult(
+        content=reply,
+        tool_events=tool_events,
+        preview_data=None,
+        is_fallback=False,
+        events=events,
+    )
 
 
 def _conversation_lock_key(conversation_id: UUID) -> int:
@@ -211,7 +345,8 @@ async def process_user_message(
     async with _acquire_conversation_turn_lock(conversation_id):
         db.expire_all()
         conv = _get_owned_conversation(db, conversation_id, user, load_messages=True)
-        history = [(m.role, m.content) for m in conv.messages]
+        prior_messages = list(conv.messages)
+        history = [(m.role, m.content) for m in prior_messages]
         user_msg = ConversationMessage(
             conversation_id=conv.id,
             user_id=user.id,
@@ -223,14 +358,22 @@ async def process_user_message(
             conv.title = cleaned_input[:80]
         db.flush()
 
-        result = await run_genie_turn(
+        result = await _try_deterministic_chat_confirmation(
             db,
             user=user,
-            history=history,
-            user_message=cleaned_input,
-            provider=provider,
+            prior_messages=prior_messages,
+            cleaned_input=cleaned_input,
             on_event=on_event,
         )
+        if result is None:
+            result = await run_genie_turn(
+                db,
+                user=user,
+                history=history,
+                user_message=cleaned_input,
+                provider=provider,
+                on_event=on_event,
+            )
 
         safe_tool_events = (
             [te.model_dump() for te in result.tool_events] if result.tool_events else None

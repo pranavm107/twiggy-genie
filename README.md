@@ -118,7 +118,7 @@ cd backend
 GEMINI_API_KEY="" GROQ_API_KEY="" OPENROUTER_API_KEY="" .venv/bin/python scripts/evaluate_intents.py --mode fallback --limit 40
 ```
 
-*(Pass `--mode auto --limit 10 --delay-seconds 3.0` to evaluate configured zero-cost LLM providers.)*
+*(Pass `--mode auto --limit 25 --delay-seconds 4.5` to evaluate configured zero-cost LLM providers.)*
 
 ### Measured Results (`--mode fallback --limit 40`, Workstream 6 on `twiggy_genie_test`)
 
@@ -132,7 +132,7 @@ GEMINI_API_KEY="" GROQ_API_KEY="" OPENROUTER_API_KEY="" .venv/bin/python scripts
 | **Multi-Turn Evaluation** | `3/3` passed (`multiturn_quantity_update`, `multiturn_item_removal`, `multiturn_city_switch`) |
 | **Cost Reporting** | `40` deterministic fallback turns (`0` external LLM calls, `0` tokens, `$0.00` known cost) |
 
-- **Separate Live LLM Probe (`--mode auto --limit 10 --delay-seconds 3.0`):** `7` executed on `live_llm` (`2 PASS`, `1 FAIL` [Intent 10 soy refusal wording], `4 NOT_VERIFIABLE`, `93,217` tokens, `$0.00` known cost across `gemini-3.5-flash-lite`, `openai/gpt-oss-20b`, `openrouter/free`), `3` routed to `fallback_after_provider_failure` (`3 NOT_VERIFIABLE` on 429 cooldown), and `3/3` multi-turn scenarios passed. Raw evaluation outputs are published in [evaluation_results.json](backend/scripts/evaluation_results.json) and [live_evaluation_results.json](backend/scripts/live_evaluation_results.json); see [ARCHITECTURE.md](ARCHITECTURE.md#7-simulated-subsystems--known-limitations) for safety and simulation disclosures.
+- **Live LLM Evaluation (`--mode auto --limit 25 --delay-seconds 4.5`):** `25` intents attempted (`14 PASS` [56.0%], `0 FAIL`, `11 NOT_VERIFIABLE`, `0` constraint violations, `2.92` avg tool calls, `13,571.52 ms` avg latency). Of these, `17` executed purely on `live_llm` (`9 PASS`, `0 FAIL`, `8 NOT_VERIFIABLE`, `1.82` avg tool calls, `7,608.47 ms` avg latency, `246,182` tokens, `$0.00` known cost across `gemini-3.5-flash-lite`, `openai/gpt-oss-20b`, `openrouter/free`), `8` routed to `fallback_after_provider_failure` on free-tier 429 cooldowns (`5 PASS`, `0 FAIL`, `3 NOT_VERIFIABLE`), and `3/3` multi-turn scenarios passed. Raw evaluation outputs are published in [evaluation_results.json](backend/scripts/evaluation_results.json) and [live_evaluation_results.json](backend/scripts/live_evaluation_results.json); see [ARCHITECTURE.md](ARCHITECTURE.md#7-simulated-subsystems--known-limitations) for safety and simulation disclosures.
 
 ---
 

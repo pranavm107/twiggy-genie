@@ -82,14 +82,17 @@ def test_allergen_metadata_uncertainty_never_marked_verified_free(pg_session: Se
             Dish.allergen_metadata_status == "unverified",
         )
     )
-    verified_free_count = pg_session.scalar(
+    # Dishes with empty source allergen arrays (875) must remain unverified and never
+    # receive absent_verified links without an explicit completeness guarantee.
+    unverified_with_absent_links = pg_session.scalar(
         select(func.count(Dish.id)).where(
             *official_dish_filter,
-            Dish.allergen_metadata_status == "verified_complete",
+            Dish.allergen_metadata_status == "unverified",
+            Dish.allergen_links.any(DishAllergen.status == "absent_verified"),
         )
     )
     assert empty_allergen_count == 875
-    assert verified_free_count == 0
+    assert unverified_with_absent_links == 0
 
 
 def test_foreign_key_and_unique_constraints(pg_session: Session) -> None:

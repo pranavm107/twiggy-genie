@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.allergens import CANONICAL_ALLERGENS, normalize_allergen_code
 from app.database.session import SessionLocal
 from app.models.catalog import (
     Allergen,
@@ -92,9 +93,9 @@ class DishRecordIn(BaseModel):
         if value is None or value == "":
             return []
         if isinstance(value, str):
-            items = [part.strip().lower() for part in value.split(";") if part.strip()]
+            items = [normalize_allergen_code(part) for part in value.split(";") if part.strip()]
         elif isinstance(value, list):
-            items = [str(part).strip().lower() for part in value if str(part).strip()]
+            items = [normalize_allergen_code(str(part)) for part in value if str(part).strip()]
         else:
             raise ValueError("allergens must be a list or semicolon-delimited string")
         # Preserve deterministic order without duplicates
@@ -199,9 +200,46 @@ def _resolve_dish_availability(
     return (default_availability_status == "available", default_availability_status)
 
 
-def _dish_matches(existing: Dish, incoming: DishRecordIn, allergen_codes: set[str]) -> bool:
-    expected_status = "partial" if allergen_codes else "unverified"
-    existing_codes = {link.allergen.code for link in existing.allergen_links}
+def _expected_allergen_profile(
+    allergen_codes: set[str],
+    allergen_mode: Literal["strict", "official_declared_complete"],
+) -> tuple[str, dict[str, str], str | None]:
+    """Return (metadata_status, {code: link_status}, verification_source) for a dish.
+
+    In 'strict' mode (default), positive declarations are marked 'partial' and empty arrays
+    are marked 'unverified' (fail-closed).
+    In 'official_declared_complete' mode, non-empty positive declarations from the official
+    seed dataset establish 'verified_complete' across CANONICAL_ALLERGENS (present_declared vs
+    absent_verified), while empty arrays remain 'unverified' because the dataset does not
+    explicitly guarantee that [] means allergen-free.
+    """
+    if not allergen_codes:
+        return ("unverified", {}, None)
+    if allergen_mode == "official_declared_complete":
+        links = {
+            code: ("present_declared" if code in allergen_codes else "absent_verified")
+            for code in CANONICAL_ALLERGENS
+        }
+        for code in allergen_codes:
+            links.setdefault(code, "present_declared")
+        return ("verified_complete", links, "official_dataset_declared_v1")
+    return (
+        "partial",
+        {code: "present_declared" for code in allergen_codes},
+        None,
+    )
+
+
+def _dish_matches(
+    existing: Dish,
+    incoming: DishRecordIn,
+    allergen_codes: set[str],
+    allergen_mode: Literal["strict", "official_declared_complete"] = "strict",
+) -> bool:
+    expected_status, expected_links, expected_source = _expected_allergen_profile(
+        allergen_codes, allergen_mode
+    )
+    existing_links = {link.allergen.code: link.status for link in existing.allergen_links}
     return (
         existing.restaurant_id == incoming.restaurant_id
         and existing.name == incoming.name
@@ -212,7 +250,8 @@ def _dish_matches(existing: Dish, incoming: DishRecordIn, allergen_codes: set[st
         and existing.prep_minutes == incoming.prep_minutes
         and existing.rating == incoming.rating
         and existing.allergen_metadata_status == expected_status
-        and existing_codes == allergen_codes
+        and existing.allergen_verification_source == expected_source
+        and existing_links == expected_links
     )
 
 
@@ -251,6 +290,7 @@ def ingest_dataset(
     allow_updates: bool = False,
     default_availability_status: Literal["available", "unavailable", "unknown"] = "available",
     sync_availability: bool = False,
+    allergen_mode: Literal["strict", "official_declared_complete"] = "strict",
 ) -> IngestionReport:
     """Validate and ingest restaurants and dishes into PostgreSQL idempotently."""
     restaurants_path = data_dir / f"restaurants.{source_format}"
@@ -369,6 +409,7 @@ def ingest_dataset(
                     report,
                     default_availability_status=default_availability_status,
                     sync_availability=sync_availability,
+                    allergen_mode=allergen_mode,
                 )
                 pending_dishes.clear()
 
@@ -382,6 +423,7 @@ def ingest_dataset(
                 report,
                 default_availability_status=default_availability_status,
                 sync_availability=sync_availability,
+                allergen_mode=allergen_mode,
             )
             pending_dishes.clear()
 
@@ -500,13 +542,17 @@ def _flush_dishes(
     *,
     default_availability_status: Literal["available", "unavailable", "unknown"] = "available",
     sync_availability: bool = False,
+    allergen_mode: Literal["strict", "official_declared_complete"] = "strict",
 ) -> None:
     ids = [d.id for d in records]
     existing_map = {d.id: d for d in db.scalars(select(Dish).where(Dish.id.in_(ids))).all()}
+    verified_at = datetime.now(UTC)
 
     for rec in records:
         allergen_codes = set(rec.allergens)
-        metadata_status = "partial" if allergen_codes else "unverified"
+        metadata_status, expected_links, verification_source = _expected_allergen_profile(
+            allergen_codes, allergen_mode
+        )
         is_avail, avail_status = _resolve_dish_availability(rec, default_availability_status)
         existing = existing_map.get(rec.id)
 
@@ -524,20 +570,22 @@ def _flush_dishes(
                 is_available=is_avail,
                 availability_status=avail_status,
                 allergen_metadata_status=metadata_status,
+                allergen_verification_source=verification_source,
+                allergen_verified_at=verified_at if verification_source else None,
                 import_batch_id=batch_id,
             )
             db.add(dish)
-            for code in rec.allergens:
+            for code, link_status in sorted(expected_links.items()):
                 allergen = _get_or_create_allergen(db, allergen_cache, code)
                 db.add(
                     DishAllergen(
                         dish_id=rec.id,
                         allergen_id=allergen.id,
-                        status="present_declared",
+                        status=link_status,
                     )
                 )
             report.dishes_inserted += 1
-        elif _dish_matches(existing, rec, allergen_codes):
+        elif _dish_matches(existing, rec, allergen_codes, allergen_mode):
             report.dishes_unchanged += 1
         elif allow_updates:
             existing.restaurant_id = rec.restaurant_id
@@ -549,6 +597,8 @@ def _flush_dishes(
             existing.prep_minutes = rec.prep_minutes
             existing.rating = rec.rating
             existing.allergen_metadata_status = metadata_status
+            existing.allergen_verification_source = verification_source
+            existing.allergen_verified_at = verified_at if verification_source else None
             if (
                 sync_availability
                 or rec.availability_status is not None
@@ -559,13 +609,13 @@ def _flush_dishes(
             existing.import_batch_id = batch_id
             existing.allergen_links.clear()
             db.flush()
-            for code in rec.allergens:
+            for code, link_status in sorted(expected_links.items()):
                 allergen = _get_or_create_allergen(db, allergen_cache, code)
                 existing.allergen_links.append(
                     DishAllergen(
                         dish_id=rec.id,
                         allergen_id=allergen.id,
-                        status="present_declared",
+                        status=link_status,
                     )
                 )
             report.dishes_updated += 1
@@ -594,6 +644,16 @@ def main() -> None:
         default="available",
     )
     parser.add_argument("--sync-availability", action="store_true")
+    parser.add_argument(
+        "--allergen-mode",
+        choices=["strict", "official_declared_complete"],
+        default="strict",
+        help=(
+            "strict (default): fail-closed partial/unverified; "
+            "official_declared_complete: treat non-empty official dataset allergen lists "
+            "as complete across the 7 canonical allergens while keeping [] unverified."
+        ),
+    )
     args = parser.parse_args()
 
     with SessionLocal() as db:
@@ -606,6 +666,7 @@ def main() -> None:
             allow_updates=args.allow_updates,
             default_availability_status=args.default_availability,
             sync_availability=args.sync_availability,
+            allergen_mode=args.allergen_mode,
         )
         db.commit()
 

@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.core.allergens import normalize_allergen_set
 from app.models.auth import User, UserProfile
 from app.models.cart import Cart, CartItem, OrderPreview
 from app.models.catalog import Dish, DishAllergen, Restaurant
@@ -101,7 +102,7 @@ def _check_dietary_and_allergens(dish: Dish, profile: UserProfile) -> list[str]:
     if profile.jain_friendly and not dish.jain_friendly:
         issues.append(f"Dish '{dish.id}' is not marked jain_friendly.")
 
-    restricted = {a.strip().lower() for a in profile.allergen_preferences if a.strip()}
+    restricted = set(normalize_allergen_set(profile.allergen_preferences))
     if restricted:
         if dish.allergen_metadata_status != "verified_complete":
             issues.append(
